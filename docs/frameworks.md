@@ -33,6 +33,8 @@ export function Stage() {
 
 注意点として，1 つの要素に複数の `useMotion` を同時に適用すると `configure()` が上書きし合うため，要素ごとに 1 つの `useMotion` にまとめてください．
 
+また，新パターン用の `useFlow(containerRef, activeRef, options)`・`useRipple(ref, options)`・`useVeil(ref, progress, options)` も同様に StrictMode 対応済みです．
+
 ## Vue 3
 
 `onMounted` で初期化し，`onUnmounted` で必ず破棄します．`enableDrag` は `motion.dispose()` に連動して自動解除されます．
