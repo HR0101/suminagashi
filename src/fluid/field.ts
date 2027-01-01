@@ -87,13 +87,17 @@ export function prepareStrand(strand: FluidStrand): void {
   const axisX = strand.endX - strand.startX;
   const axisY = strand.endY - strand.startY;
   const length = Math.sqrt(axisX * axisX + axisY * axisY);
-  strand.length = length;
-  if (length > 0) {
+  if (length > 0 && Number.isFinite(length)) {
+    strand.length = length;
     strand.unitX = axisX / length;
     strand.unitY = axisY / length;
     // 側面は両端の円の共通接線になる．片方の円がもう片方を含む場合は1以上になる．
     strand.slope = (strand.startRadius - strand.endRadius) / length;
     strand.cosine = Math.sqrt(Math.max(1 - strand.slope * strand.slope, 0));
+  } else {
+    strand.length = 0;
+    strand.slope = 0;
+    strand.cosine = 1;
   }
 }
 
@@ -101,15 +105,19 @@ export function clampRadius(shape: FluidShape): number {
   return Math.max(0, Math.min(shape.radius, shape.halfWidth, shape.halfHeight));
 }
 
+export function clampBlend(blend: number): number {
+  return Number.isFinite(blend) ? Math.min(Math.max(blend, 0), 1) : 0;
+}
+
 /** 格子の各点に距離を書き込む．図形ごとに影響が届く範囲だけを計算する． */
 export function fillField(field: Float32Array, grid: FieldGrid, scene: FluidScene): void {
   field.fill(FAR_DISTANCE, 0, grid.columns * grid.rows);
   for (const shape of scene.shapes) {
-    addShapeToField(field, grid, shape, scene.blendRange * shape.blend);
+    addShapeToField(field, grid, shape, scene.blendRange * clampBlend(shape.blend));
   }
   for (let index = 0; index < scene.strandCount; index++) {
     const strand = scene.strands[index]!;
-    addStrandToField(field, grid, strand, scene.blendRange * strand.blend);
+    addStrandToField(field, grid, strand, scene.blendRange * clampBlend(strand.blend));
   }
 }
 
@@ -119,6 +127,15 @@ function addShapeToField(
   shape: FluidShape,
   range: number,
 ): void {
+  if (
+    !Number.isFinite(shape.centerX) ||
+    !Number.isFinite(shape.centerY) ||
+    !Number.isFinite(shape.halfWidth) ||
+    !Number.isFinite(shape.halfHeight) ||
+    !Number.isFinite(shape.radius)
+  ) {
+    return;
+  }
   const { columns, rows, originX, originY, cellSize } = grid;
   const reach = range + cellSize * Math.SQRT2;
   const radius = clampRadius(shape);
@@ -154,6 +171,16 @@ function addStrandToField(
   strand: FluidStrand,
   range: number,
 ): void {
+  if (
+    !Number.isFinite(strand.startX) ||
+    !Number.isFinite(strand.startY) ||
+    !Number.isFinite(strand.endX) ||
+    !Number.isFinite(strand.endY) ||
+    !Number.isFinite(strand.startRadius) ||
+    !Number.isFinite(strand.endRadius)
+  ) {
+    return;
+  }
   const { columns, rows, originX, originY, cellSize } = grid;
   const reach = Math.max(strand.startRadius, strand.endRadius) + range + cellSize * Math.SQRT2;
   const left = Math.min(strand.startX, strand.endX) - reach;
@@ -203,21 +230,34 @@ export function sampleField(
   out.gradientY = 0;
   for (const shape of scene.shapes) {
     if (
+      !Number.isFinite(shape.centerX) ||
+      !Number.isFinite(shape.centerY) ||
+      !Number.isFinite(shape.halfWidth) ||
+      !Number.isFinite(shape.halfHeight) ||
+      !Number.isFinite(shape.radius) ||
       Math.abs(x - shape.centerX) > shape.halfWidth + reach ||
       Math.abs(y - shape.centerY) > shape.halfHeight + reach
     ) {
       continue;
     }
     sampleShape(shape, x, y, scratch);
-    blendSample(out, scratch, scene.blendRange * shape.blend);
+    blendSample(out, scratch, scene.blendRange * clampBlend(shape.blend));
   }
   for (let index = 0; index < scene.strandCount; index++) {
     const strand = scene.strands[index]!;
-    if (isFarFromStrand(strand, x, y, reach)) {
+    if (
+      !Number.isFinite(strand.startX) ||
+      !Number.isFinite(strand.startY) ||
+      !Number.isFinite(strand.endX) ||
+      !Number.isFinite(strand.endY) ||
+      !Number.isFinite(strand.startRadius) ||
+      !Number.isFinite(strand.endRadius) ||
+      isFarFromStrand(strand, x, y, reach)
+    ) {
       continue;
     }
     sampleStrand(strand, x, y, scratch);
-    blendSample(out, scratch, scene.blendRange * strand.blend);
+    blendSample(out, scratch, scene.blendRange * clampBlend(strand.blend));
   }
 }
 

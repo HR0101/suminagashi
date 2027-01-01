@@ -101,7 +101,16 @@ export function traceContour(
   bounds: ContourBounds,
   output: PathSink,
 ): void {
-  if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) {
+  if (
+    !Number.isFinite(cellSize) ||
+    cellSize <= 0 ||
+    !Number.isFinite(bounds.left) ||
+    !Number.isFinite(bounds.top) ||
+    !Number.isFinite(bounds.right) ||
+    !Number.isFinite(bounds.bottom) ||
+    bounds.right <= bounds.left ||
+    bounds.bottom <= bounds.top
+  ) {
     return;
   }
   scene = target;
@@ -293,7 +302,7 @@ function emitLoops(): void {
     let segmentCount = 0;
     loopOrder[0] = start;
     let current = start;
-    while (nextVertex[current] !== NO_VERTEX) {
+    while (nextVertex[current] !== NO_VERTEX && segmentCount < vertexCount) {
       const following = nextVertex[current]!;
       // たどった頂点は印を消し，同じ輪郭を二度書き出さないようにする．
       nextVertex[current] = NO_VERTEX;

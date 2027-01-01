@@ -4,7 +4,7 @@
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
 import { startTask, type FrameTask } from "../core/frameLoop.js";
 import { animate, type Motion } from "../core/motion.js";
-import { prefersReducedMotion } from "../core/motionPreference.js";
+import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import type { FluidShape } from "./field.js";
 import { FluidSurface, type FluidOptions } from "./fluidSurface.js";
 
@@ -38,6 +38,7 @@ interface Attachment {
   readonly container: HTMLElement;
   readonly surface: FluidSurface;
   readonly backdrop: Backdrop;
+  readonly stopReducedMotionWatch: () => void;
   width: number;
   height: number;
 }
@@ -60,7 +61,15 @@ export class Fluid {
     const surface = new FluidSurface(canvas, this.#options);
     // 大きさの通知は，監視を始めた直後にも1回届く．測定と最初の描画はその中でまとめて行う．
     const backdrop = placeBackdrop(container, canvas, () => this.refresh());
-    this.#attachment = { container, surface, backdrop, width: 0, height: 0 };
+    const stopReducedMotionWatch = onReducedMotionChange(() => this.#requestDraw());
+    this.#attachment = {
+      container,
+      surface,
+      backdrop,
+      stopReducedMotionWatch,
+      width: 0,
+      height: 0,
+    };
     for (const member of this.#members.values()) {
       backdrop.observer.observe(member.element);
     }
@@ -154,6 +163,8 @@ export class Fluid {
     if (!this.#attachment) {
       return;
     }
+    this.#attachment.stopReducedMotionWatch();
+    this.#attachment.surface.dispose();
     this.#attachment.backdrop.remove();
     this.#attachment = undefined;
     for (const member of this.#members.values()) {
