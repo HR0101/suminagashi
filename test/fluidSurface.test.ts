@@ -167,3 +167,65 @@ test("prefersReducedMotion 有効時は step が即時静止し，無効化オ�
   b.centerX = 175;
   assert.equal(surface.step(1 / 60), true);
 });
+
+test("hasShape・bond・unbond・isBonded・clear と onMerge・onTear が動作する", () => {
+  const { canvas } = createMockCanvas();
+  const events: string[] = [];
+  const surface = new FluidSurface(canvas, {
+    mergeDistance: 24,
+    respectReducedMotion: false,
+    onMerge: () => events.push("merge"),
+    onTear: () => events.push("tear"),
+  });
+  const a = shapeAt(100, 100);
+  const b = shapeAt(250, 100);
+  surface.addShape(a, []);
+  surface.addShape(b, []);
+  assert.equal(surface.hasShape(a), true);
+  assert.equal(surface.isBonded(a, b), false);
+
+  surface.bond(a, b);
+  surface.settle();
+  assert.equal(surface.isBonded(a, b), false);
+  b.centerX = 175;
+  surface.step(1 / 60);
+  assert.equal(surface.isBonded(a, b), true);
+  assert.deepEqual(events, ["merge"]);
+
+  b.centerX = 350;
+  surface.step(1 / 60);
+  assert.equal(surface.isBonded(a, b), false);
+  assert.deepEqual(events, ["merge", "tear"]);
+
+  surface.unbond(a, b);
+  assert.equal(surface.isBonded(a, b), false);
+  surface.clear();
+  assert.equal(surface.hasShape(a), false);
+});
+
+test("疎配置クラスタ分割・カスタム renderPath・maxPixelRatio・CanvasGradient fill が動作する", () => {
+  const { canvas, transforms, state } = createMockCanvas();
+  let customCalled = 0;
+  const fakeGradient = { addColorStop() {} } as unknown as CanvasGradient;
+  const surface = new FluidSurface(canvas, {
+    mergeDistance: 20,
+    maxPixelRatio: 3,
+    fill: fakeGradient,
+    renderPath(ctx, trace) {
+      customCalled++;
+      ctx.beginPath();
+      trace();
+    },
+  });
+  surface.resize(1000, 1000, 3);
+  assert.deepEqual(transforms.at(-1), [3, 0, 0, 3, 0, 0]);
+  // 画面左上と右下に遠く離れた 2 図形を配置し，別クラスタで描けることを確認する．
+  surface.addShape(shapeAt(60, 60));
+  surface.addShape(shapeAt(940, 940));
+  surface.draw();
+  assert.equal(customCalled, 1);
+
+  surface.configure({ renderPath: undefined, fill: fakeGradient });
+  surface.draw();
+  assert.equal(state.fillStyle, fakeGradient as unknown as string);
+});

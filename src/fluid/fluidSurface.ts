@@ -12,8 +12,20 @@ export interface FluidOptions {
   stretch?: number | undefined;
   /** 輪郭を求める格子の幅（px）．小さいほど細い部分を拾えるが，計算が増える．既定は6． */
   cellSize?: number | undefined;
-  /** 液体の色．CanvasのfillStyleに渡せる値． */
-  fill?: string | undefined;
+  /** 液体の色．CanvasのfillStyleに渡せる値（文字列・グラデーション・パターン）． */
+  fill?: string | CanvasGradient | CanvasPattern | undefined;
+  /** 混ぜ合わせる幅（px）．省くと mergeDistance の 1.5 倍を使う． */
+  blendRange?: number | undefined;
+  /** つながる間隔を超えたまま止めた糸が，細って切れるまでの時間（秒）．既定は0.7． */
+  holdSeconds?: number | undefined;
+  /** 描画解像度の最大画素倍率．既定は2． */
+  maxPixelRatio?: number | undefined;
+  /** 輪郭パス構築後のカスタム描画フック．指定時は既定の fill の代わりに呼ばれる． */
+  renderPath?: ((context: CanvasRenderingContext2D, trace: () => void) => void) | undefined;
+  /** 2つの図形が新しく糸でつながったときに呼ばれる． */
+  onMerge?: ((shapeA: FluidShape, shapeB: FluidShape) => void) | undefined;
+  /** 2つの図形を結んでいた糸が切れたときに呼ばれる． */
+  onTear?: ((shapeA: FluidShape, shapeB: FluidShape) => void) | undefined;
   /** OSの「動きを減らす」設定に従い，糸の伸縮を省くかどうか．既定は true． */
   respectReducedMotion?: boolean | undefined;
 }
@@ -30,7 +42,6 @@ const CLEAR_MARGIN = 2;
 // 本体どうしは，つながる間隔の半分まで近づくと面で混ざる．それより遠い間は糸だけで結ぶ．
 // 混ぜ合わせの幅の1/3が，面で混ざり始める間隔になる．
 const BLEND_RANGE_PER_MERGE_DISTANCE = 1.5;
-const EMPTY_BOUNDS: Readonly<ContourBounds> = { left: 0, top: 0, right: 0, bottom: 0 };
 
 function sanitizeNumber(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value) ? value : fallback;
@@ -51,7 +62,11 @@ export class FluidSurface {
   readonly #canvas: HTMLCanvasElement;
   readonly #context: CanvasRenderingContext2D;
   #cellSize = DEFAULT_CELL_SIZE;
-  #fill = DEFAULT_FILL;
+  #fill: string | CanvasGradient | CanvasPattern = DEFAULT_FILL;
+  #maxPixelRatio = MAX_PIXEL_RATIO;
+  #renderPath: ((context: CanvasRenderingContext2D, trace: () => void) => void) | undefined;
+  #onMerge: ((shapeA: FluidShape, shapeB: FluidShape) => void) | undefined;
+  #onTear: ((shapeA: FluidShape, shapeB: FluidShape) => void) | undefined;
   #respectsReducedMotion = true;
   #isDisposed = false;
   readonly #scene: FluidScene = { shapes: [], strands: [], strandCount: 0, blendRange: 0 };
@@ -60,8 +75,8 @@ export class FluidSurface {
   #width = 0;
   #height = 0;
   #pixelRatio = 0;
-  /** 直前に描いた範囲．次に描く前に，ここだけを消す． */
-  #drawn: ContourBounds = { ...EMPTY_BOUNDS };
+  /** 直前に描いたクラスタ領域．次に描く前に，ここだけを消す． */
+  #drawnRegions: ContourBounds[] = [];
 
   constructor(canvas: HTMLCanvasElement, options: FluidOptions = {}) {
     const context = canvas.getContext("2d");
@@ -84,16 +99,38 @@ export class FluidSurface {
     stretch = DEFAULT_STRETCH,
     cellSize = DEFAULT_CELL_SIZE,
     fill = DEFAULT_FILL,
+    blendRange,
+    holdSeconds,
+    maxPixelRatio = MAX_PIXEL_RATIO,
+    renderPath,
+    onMerge,
+    onTear,
     respectReducedMotion = true,
   }: FluidOptions): void {
     const distance = Math.max(sanitizeNumber(mergeDistance, DEFAULT_MERGE_DISTANCE), 0);
     const stretchRatio = Math.max(sanitizeNumber(stretch, DEFAULT_STRETCH), MIN_STRETCH);
     this.#bondSettings.mergeDistance = distance;
     this.#bondSettings.tearDistance = distance * stretchRatio;
-    this.#scene.blendRange = distance * BLEND_RANGE_PER_MERGE_DISTANCE;
+    this.#bondSettings.holdSeconds =
+      holdSeconds !== undefined && Number.isFinite(holdSeconds) && holdSeconds > 0
+        ? holdSeconds
+        : undefined;
+    this.#scene.blendRange =
+      blendRange !== undefined && Number.isFinite(blendRange)
+        ? Math.max(blendRange, 0)
+        : distance * BLEND_RANGE_PER_MERGE_DISTANCE;
     this.#cellSize = Math.max(sanitizeNumber(cellSize, DEFAULT_CELL_SIZE), MIN_CELL_SIZE);
     this.#fill = fill;
+    this.#maxPixelRatio = Math.max(sanitizeNumber(maxPixelRatio, MAX_PIXEL_RATIO), 1);
+    this.#renderPath = renderPath;
+    this.#onMerge = onMerge;
+    this.#onTear = onTear;
     this.#respectsReducedMotion = respectReducedMotion;
+  }
+
+  /** 図形が登録済みかどうかを返す． */
+  hasShape(shape: FluidShape): boolean {
+    return this.#scene.shapes.includes(shape);
   }
 
   /** 図形を加え，partners の図形と糸で結ばれるようにする． */
@@ -127,6 +164,53 @@ export class FluidSurface {
     scene.strands.length = this.#bonds.length * 2;
   }
 
+  /** 登録済みの2つの図形を動的に糸で結ぶ． */
+  bond(shapeA: FluidShape, shapeB: FluidShape): void {
+    if (
+      this.#isDisposed ||
+      shapeA === shapeB ||
+      !this.hasShape(shapeA) ||
+      !this.hasShape(shapeB) ||
+      this.#findBond(shapeA, shapeB)
+    ) {
+      return;
+    }
+    this.#bonds.push(new Bond(shapeA, shapeB));
+    this.#scene.strands.push(createStrand(), createStrand());
+  }
+
+  /** 2つの図形を結ぶ糸を解除する． */
+  unbond(shapeA: FluidShape, shapeB: FluidShape): void {
+    if (this.#isDisposed) {
+      return;
+    }
+    this.#bonds = this.#bonds.filter(
+      (bond) =>
+        !(
+          (bond.shapeA === shapeA && bond.shapeB === shapeB) ||
+          (bond.shapeA === shapeB && bond.shapeB === shapeA)
+        ),
+    );
+    this.#scene.strands.length = this.#bonds.length * 2;
+  }
+
+  /** 2つの図形が現在つながっているかどうかを返す． */
+  isBonded(shapeA: FluidShape, shapeB: FluidShape): boolean {
+    return this.#findBond(shapeA, shapeB)?.isJoined ?? false;
+  }
+
+  /** すべての図形・結合・糸を安全に消去する． */
+  clear(): void {
+    if (this.#isDisposed) {
+      return;
+    }
+    this.#clearDrawn();
+    this.#scene.shapes.length = 0;
+    this.#scene.strands.length = 0;
+    this.#scene.strandCount = 0;
+    this.#bonds.length = 0;
+  }
+
   /** 糸の伸び縮みを進める．まだ動いている場合は true を返す． */
   step(deltaSeconds: number): boolean {
     if (this.#isDisposed) {
@@ -138,7 +222,14 @@ export class FluidSurface {
     }
     let isMoving = false;
     for (const bond of this.#bonds) {
+      const wasJoined = bond.isJoined;
       isMoving = bond.step(this.#bondSettings, deltaSeconds) || isMoving;
+      const isJoined = bond.isJoined;
+      if (!wasJoined && isJoined) {
+        this.#onMerge?.(bond.shapeA, bond.shapeB);
+      } else if (wasJoined && !isJoined) {
+        this.#onTear?.(bond.shapeA, bond.shapeB);
+      }
     }
     return isMoving;
   }
@@ -161,7 +252,7 @@ export class FluidSurface {
     const nextWidth = Math.max(width, 0);
     const nextHeight = Math.max(height, 0);
     const safePixelRatio = Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1;
-    const ratio = Math.min(Math.max(safePixelRatio, 1), MAX_PIXEL_RATIO);
+    const ratio = Math.min(Math.max(safePixelRatio, 1), this.#maxPixelRatio);
     if (nextWidth === this.#width && nextHeight === this.#height && ratio === this.#pixelRatio) {
       return;
     }
@@ -171,7 +262,7 @@ export class FluidSurface {
     this.#canvas.width = Math.round(nextWidth * ratio);
     this.#canvas.height = Math.round(nextHeight * ratio);
     this.#context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    this.#drawn = { ...EMPTY_BOUNDS };
+    this.#drawnRegions = [];
   }
 
   /** 現在の図形の位置で描き直す． */
@@ -179,27 +270,28 @@ export class FluidSurface {
     if (this.#isDisposed) {
       return;
     }
-    const context = this.#context;
-    const drawn = this.#drawn;
-    if (hasDrawableBounds(drawn)) {
-      context.clearRect(
-        drawn.left - CLEAR_MARGIN,
-        drawn.top - CLEAR_MARGIN,
-        drawn.right - drawn.left + CLEAR_MARGIN * 2,
-        drawn.bottom - drawn.top + CLEAR_MARGIN * 2,
-      );
-    }
+    this.#clearDrawn();
     if (this.#width <= 0 || this.#height <= 0) {
-      Object.assign(drawn, EMPTY_BOUNDS);
       return;
     }
     this.#updateStrands();
-    this.#updateBounds();
-    if (!hasDrawableBounds(drawn)) {
+    const regions = this.#computeRegions();
+    this.#drawnRegions = regions;
+    if (regions.length === 0) {
+      return;
+    }
+    const context = this.#context;
+    const traceAll = (): void => {
+      for (const region of regions) {
+        traceContour(this.#scene, this.#cellSize, region, context);
+      }
+    };
+    if (this.#renderPath) {
+      this.#renderPath(context, traceAll);
       return;
     }
     context.beginPath();
-    traceContour(this.#scene, this.#cellSize, drawn, context);
+    traceAll();
     context.fillStyle = this.#fill;
     context.fill();
   }
@@ -217,7 +309,30 @@ export class FluidSurface {
     this.#scene.strands.length = 0;
     this.#scene.strandCount = 0;
     this.#bonds.length = 0;
-    this.#drawn = { ...EMPTY_BOUNDS };
+    this.#drawnRegions = [];
+  }
+
+  #findBond(shapeA: FluidShape, shapeB: FluidShape): Bond | undefined {
+    return this.#bonds.find(
+      (bond) =>
+        (bond.shapeA === shapeA && bond.shapeB === shapeB) ||
+        (bond.shapeA === shapeB && bond.shapeB === shapeA),
+    );
+  }
+
+  #clearDrawn(): void {
+    const context = this.#context;
+    for (const drawn of this.#drawnRegions) {
+      if (hasDrawableBounds(drawn)) {
+        context.clearRect(
+          drawn.left - CLEAR_MARGIN,
+          drawn.top - CLEAR_MARGIN,
+          drawn.right - drawn.left + CLEAR_MARGIN * 2,
+          drawn.bottom - drawn.top + CLEAR_MARGIN * 2,
+        );
+      }
+    }
+    this.#drawnRegions = [];
   }
 
   #updateStrands(): void {
@@ -232,40 +347,77 @@ export class FluidSurface {
     }
   }
 
-  /** 図形とふくらみをすべて含み，Canvasからはみ出しすぎない範囲を求める． */
-  #updateBounds(): void {
-    const bounds = this.#drawn;
-    if (this.#scene.shapes.length === 0) {
-      Object.assign(bounds, EMPTY_BOUNDS);
-      return;
-    }
-    let left = Infinity;
-    let top = Infinity;
-    let right = -Infinity;
-    let bottom = -Infinity;
-    for (const { centerX, centerY, halfWidth, halfHeight } of this.#scene.shapes) {
-      if (
-        !Number.isFinite(centerX) ||
-        !Number.isFinite(centerY) ||
-        !Number.isFinite(halfWidth) ||
-        !Number.isFinite(halfHeight)
-      ) {
-        continue;
-      }
-      left = Math.min(left, centerX - halfWidth);
-      top = Math.min(top, centerY - halfHeight);
-      right = Math.max(right, centerX + halfWidth);
-      bottom = Math.max(bottom, centerY + halfHeight);
-    }
-    if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(right) || !Number.isFinite(bottom)) {
-      Object.assign(bounds, EMPTY_BOUNDS);
-      return;
+  /** 疎配置時の空白走査を避けるため，近接する図形クラスタごとに描画範囲を求める． */
+  #computeRegions(): ContourBounds[] {
+    const shapes = this.#scene.shapes;
+    if (shapes.length === 0) {
+      return [];
     }
     const margin = this.#scene.blendRange / 2 + this.#cellSize;
-    bounds.left = Math.max(left, 0) - margin;
-    bounds.top = Math.max(top, 0) - margin;
-    // 図形がすべて画面の外にある場合は，幅や高さが負の空の範囲になり，何も描かれない．
-    bounds.right = Math.min(right, this.#width) + margin;
-    bounds.bottom = Math.min(bottom, this.#height) + margin;
+    const reach = this.#scene.blendRange + this.#cellSize * 2;
+    const visited = new Uint8Array(shapes.length);
+    const regions: ContourBounds[] = [];
+    for (let start = 0; start < shapes.length; start++) {
+      if (visited[start]) {
+        continue;
+      }
+      visited[start] = 1;
+      const queue = [start];
+      let left = Infinity;
+      let top = Infinity;
+      let right = -Infinity;
+      let bottom = -Infinity;
+      while (queue.length > 0) {
+        const index = queue.pop()!;
+        const shape = shapes[index]!;
+        if (
+          !Number.isFinite(shape.centerX) ||
+          !Number.isFinite(shape.centerY) ||
+          !Number.isFinite(shape.halfWidth) ||
+          !Number.isFinite(shape.halfHeight)
+        ) {
+          continue;
+        }
+        left = Math.min(left, shape.centerX - shape.halfWidth);
+        top = Math.min(top, shape.centerY - shape.halfHeight);
+        right = Math.max(right, shape.centerX + shape.halfWidth);
+        bottom = Math.max(bottom, shape.centerY + shape.halfHeight);
+        for (let otherIndex = 0; otherIndex < shapes.length; otherIndex++) {
+          if (visited[otherIndex]) {
+            continue;
+          }
+          const other = shapes[otherIndex]!;
+          if (
+            !Number.isFinite(other.centerX) ||
+            !Number.isFinite(other.centerY) ||
+            !Number.isFinite(other.halfWidth) ||
+            !Number.isFinite(other.halfHeight)
+          ) {
+            continue;
+          }
+          const isNear =
+            Math.abs(shape.centerX - other.centerX) <= shape.halfWidth + other.halfWidth + reach &&
+            Math.abs(shape.centerY - other.centerY) <= shape.halfHeight + other.halfHeight + reach;
+          const isLinked = this.#findBond(shape, other)?.isJoined ?? false;
+          if (isNear || isLinked) {
+            visited[otherIndex] = 1;
+            queue.push(otherIndex);
+          }
+        }
+      }
+      if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(right) || !Number.isFinite(bottom)) {
+        continue;
+      }
+      const region: ContourBounds = {
+        left: Math.max(left, 0) - margin,
+        top: Math.max(top, 0) - margin,
+        right: Math.min(right, this.#width) + margin,
+        bottom: Math.min(bottom, this.#height) + margin,
+      };
+      if (hasDrawableBounds(region)) {
+        regions.push(region);
+      }
+    }
+    return regions;
   }
 }

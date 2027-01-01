@@ -107,3 +107,36 @@ test("NaN 座標の図形が含まれても fillField と sampleField が壊れ�
   sampleField(empty, 50, 50, Infinity, out);
   assert.equal(out.distance, FAR_DISTANCE);
 });
+
+test("fillField の糸距離計算（勾配省略版）が sampleField と一致する", () => {
+  const strand = createStrand();
+  strand.startX = 40;
+  strand.startY = 50;
+  strand.endX = 120;
+  strand.endY = 70;
+  strand.startRadius = 14;
+  strand.endRadius = 6;
+  strand.blend = 0;
+  prepareStrand(strand);
+  const scene: FluidScene = {
+    shapes: [],
+    strands: [strand],
+    strandCount: 1,
+    blendRange: 24,
+  };
+  const grid: FieldGrid = { columns: 16, rows: 12, originX: 0, originY: 0, cellSize: 10 };
+  const field = new Float32Array(grid.columns * grid.rows);
+  fillField(field, grid, scene);
+  const out: FieldSample = { distance: 0, gradientX: 0, gradientY: 0 };
+  for (let row = 0; row < grid.rows; row++) {
+    for (let col = 0; col < grid.columns; col++) {
+      const x = col * grid.cellSize;
+      const y = row * grid.cellSize;
+      sampleField(scene, x, y, Infinity, out);
+      const gridValue = field[row * grid.columns + col]!;
+      if (gridValue < FAR_DISTANCE) {
+        assert.ok(Math.abs(gridValue - out.distance) < 1e-4, `${gridValue} vs ${out.distance}`);
+      }
+    }
+  }
+});

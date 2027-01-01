@@ -100,6 +100,52 @@ export class Fluid {
     this.#attachment?.backdrop.observer.observe(element);
   }
 
+  /** 要素が登録済みかどうかを返す． */
+  has(element: HTMLElement): boolean {
+    return this.#members.has(element);
+  }
+
+  /** 登録された2つの要素を動的に糸で結ぶ． */
+  bond(elementA: HTMLElement, elementB: HTMLElement): void {
+    const memberA = this.#members.get(elementA);
+    const memberB = this.#members.get(elementB);
+    if (memberA && memberB) {
+      this.#attachment?.surface.bond(memberA.shape, memberB.shape);
+      this.#requestDraw();
+    }
+  }
+
+  /** 2つの要素を結ぶ糸を解除する． */
+  unbond(elementA: HTMLElement, elementB: HTMLElement): void {
+    const memberA = this.#members.get(elementA);
+    const memberB = this.#members.get(elementB);
+    if (memberA && memberB) {
+      this.#attachment?.surface.unbond(memberA.shape, memberB.shape);
+      this.#requestDraw();
+    }
+  }
+
+  /** 2つの要素が現在つながっているかどうかを返す． */
+  isBonded(elementA: HTMLElement, elementB: HTMLElement): boolean {
+    const memberA = this.#members.get(elementA);
+    const memberB = this.#members.get(elementB);
+    if (!memberA || !memberB) {
+      return false;
+    }
+    return this.#attachment?.surface.isBonded(memberA.shape, memberB.shape) ?? false;
+  }
+
+  /** すべての要素の登録を外し，描画を消去する． */
+  clear(): void {
+    for (const member of this.#members.values()) {
+      member.unsubscribe();
+      member.isOnSurface = false;
+      this.#attachment?.backdrop.observer.unobserve(member.element);
+    }
+    this.#members.clear();
+    this.#attachment?.surface.clear();
+  }
+
   /** 要素を液体から外す．要素の動きはそのまま残る． */
   remove(element: HTMLElement): void {
     const member = this.#members.get(element);

@@ -196,11 +196,35 @@ function addStrandToField(
     const y = originY + row * cellSize;
     const rowStart = row * columns;
     for (let column = firstColumn; column <= lastColumn; column++) {
-      sampleStrand(strand, originX + column * cellSize, y, scratch);
+      const distance = strandDistance(strand, originX + column * cellSize, y);
       const index = rowStart + column;
-      field[index] = blendDistance(field[index]!, scratch.distance, range);
+      field[index] = blendDistance(field[index]!, distance, range);
     }
   }
+}
+
+/** 勾配計算を省いた糸の符号付き距離．格子塗りつぶしの高速化に使う． */
+function strandDistance(strand: FluidStrand, x: number, y: number): number {
+  const { startX, startY, endX, endY, startRadius, endRadius } = strand;
+  const { length, unitX, unitY, slope, cosine } = strand;
+  if (length <= Math.abs(startRadius - endRadius)) {
+    const centerX = startRadius >= endRadius ? startX : endX;
+    const centerY = startRadius >= endRadius ? startY : endY;
+    const radius = startRadius >= endRadius ? startRadius : endRadius;
+    return Math.hypot(x - centerX, y - centerY) - radius;
+  }
+  const relativeX = x - startX;
+  const relativeY = y - startY;
+  const along = relativeX * unitX + relativeY * unitY;
+  const across = Math.abs(relativeY * unitX - relativeX * unitY);
+  const position = along * cosine - across * slope;
+  if (position < 0) {
+    return Math.hypot(relativeX, relativeY) - startRadius;
+  }
+  if (position > cosine * length) {
+    return Math.hypot(x - endX, y - endY) - endRadius;
+  }
+  return across * cosine + along * slope - startRadius;
 }
 
 /** 2つの距離をなめらかにつなぐ．差が range 以上なら小さい方をそのまま返す． */
