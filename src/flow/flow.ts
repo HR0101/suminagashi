@@ -67,6 +67,7 @@ const BASE_MERGE_DISTANCE = 18;
 const VISCOSITY_MERGE_GAIN = 30;
 const TRAIL_RESPONSE_FACTOR = 0.9;
 const PERCENT = 100;
+const MERGE_FADE_DISTANCE = 28;
 const POSITION_REST = { restDistance: 0.05, restSpeed: 1 };
 const SIZE_REST = { restDistance: 0.05, restSpeed: 1 };
 const BLEND_REST = { restDistance: 0.002, restSpeed: 0.02 };
@@ -98,9 +99,25 @@ function createDroplet(response: number, dampingRatio: number): DropletState {
   };
 }
 
-function syncDropletShape(droplet: DropletState): void {
-  const blend = Math.min(Math.max(droplet.blend.current, 0), 1);
-  const scale = blend > 0 ? 1 : 0;
+function syncDroplets(lead: DropletState, trail: DropletState): void {
+  const leadBlend = Math.min(Math.max(lead.blend.current, 0), 1);
+  const trailBlend = Math.min(Math.max(trail.blend.current, 0), 1);
+  // 2 滴が完全に重なったときに smooth min で輪郭が膨張しないよう，近づいたら追従滴を溶かし消す．
+  const separation = Math.hypot(
+    lead.centerX.current - trail.centerX.current,
+    lead.centerY.current - trail.centerY.current,
+  );
+  const sizeDiff =
+    Math.abs(lead.halfWidth.current - trail.halfWidth.current) +
+    Math.abs(lead.halfHeight.current - trail.halfHeight.current);
+  const trailActivity = Math.min(Math.max((separation + sizeDiff) / MERGE_FADE_DISTANCE, 0), 1);
+  const effectiveTrailBlend = trailBlend * trailActivity;
+
+  syncSingleDroplet(lead, leadBlend, leadBlend > 0 ? 1 : 0);
+  syncSingleDroplet(trail, effectiveTrailBlend, effectiveTrailBlend > 0 ? 1 : 0);
+}
+
+function syncSingleDroplet(droplet: DropletState, blend: number, scale: number): void {
   droplet.shape.centerX = droplet.centerX.current;
   droplet.shape.centerY = droplet.centerY.current;
   droplet.shape.halfWidth = Math.max(droplet.halfWidth.current, 0) * scale;
@@ -349,8 +366,7 @@ export class Flow {
     } else {
       isMoving = stepDroplet(this.#lead, deltaSeconds) || isMoving;
       isMoving = stepDroplet(this.#trail, deltaSeconds) || isMoving;
-      syncDropletShape(this.#lead);
-      syncDropletShape(this.#trail);
+      syncDroplets(this.#lead, this.#trail);
       isMoving = this.#surface.step(deltaSeconds) || isMoving;
     }
     startTask(this.#draw, "render");
@@ -362,8 +378,7 @@ export class Flow {
       return false;
     }
     this.#surface.resize(this.#width, this.#height, readPixelRatio());
-    syncDropletShape(this.#lead);
-    syncDropletShape(this.#trail);
+    syncDroplets(this.#lead, this.#trail);
     this.#surface.draw();
     return false;
   };
