@@ -8,6 +8,7 @@ const EXPECTED_EXPORTS = {
   ".": [
     "animate",
     "enableDrag",
+    "VelocityTracker",
     "SpringValue",
     "DEFAULT_SPRING",
     "startTask",
@@ -16,7 +17,15 @@ const EXPECTED_EXPORTS = {
     "prefersReducedMotion",
     "onReducedMotionChange",
   ],
-  "./fluid": ["createFluid", "Fluid"],
+  "./fluid": [
+    "createFluid",
+    "Fluid",
+    "FluidSurface",
+    "traceContour",
+    "sampleField",
+    "createStrand",
+    "prepareStrand",
+  ],
   "./tide": ["createTide", "Tide"],
   "./react": ["useMotion", "useDrag", "useFluid", "useFluidShape", "useTide"],
 };

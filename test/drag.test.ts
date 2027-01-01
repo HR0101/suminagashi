@@ -366,3 +366,64 @@ test("240Hz の入力でも 80ms 窓で速度を正しく算出できる", () =>
   const velocity = tracker.estimate(startedAt + 24 * stepMs);
   assert.ok(Math.abs(velocity.x - 480) < 1, `${velocity.x}`);
 });
+
+test("enableDrag の二重登録置換・motion.dispose 連動解除・onMove・cancel・setEnabled が動作する", () => {
+  const { fake, element } = createElement();
+  const motion = animate(element);
+  const moved: number[] = [];
+  const canceled: number[] = [];
+  const first = enableDrag(motion, { onMove: () => moved.push(-1) });
+  const second = enableDrag(motion, {
+    onMove: (point) => moved.push(point.x),
+    onCancel: () => canceled.push(1),
+  });
+  dragBy(fake, 10, 0, 4);
+  assert.ok(moved.every((x) => x >= 0));
+  assert.equal(first.isDragging, false);
+  assert.equal(second.isDragging, true);
+
+  second.cancel();
+  assert.equal(canceled.length, 1);
+  assert.equal(second.isDragging, false);
+
+  second.setEnabled(false);
+  dragBy(fake, 10, 0, 4);
+  assert.equal(second.isDragging, false);
+
+  second.setEnabled(true);
+  motion.dispose();
+  assert.equal(fake.style["touchAction"], "");
+});
+
+test("handle・ignore・composedPath による開始制御が動作する", () => {
+  const { fake, element } = createElement();
+  let matchHandle = false;
+  let matchIgnore = false;
+  fake.closest = ((selector?: string) => {
+    if (selector === ".handle") {
+      return matchHandle ? fake : null;
+    }
+    if (selector === ".ignore") {
+      return matchIgnore ? fake : null;
+    }
+    return null;
+  }) as FakeElement["closest"];
+  const motion = animate(element);
+  enableDrag(motion, { handle: ".handle", ignore: ".ignore" });
+
+  dragBy(fake, 20, 0, 3);
+  assert.equal(motion.get("x"), 0);
+  sendPointer(fake, "pointerup", { x: START.x + 60, y: START.y });
+
+  matchHandle = true;
+  matchIgnore = true;
+  dragBy(fake, 20, 0, 3);
+  assert.equal(motion.get("x"), 0);
+  sendPointer(fake, "pointerup", { x: START.x + 60, y: START.y });
+
+  matchIgnore = false;
+  dragBy(fake, 20, 0, 3);
+  assert.ok(motion.get("x") > 0);
+  sendPointer(fake, "pointerup", { x: START.x + 60, y: START.y });
+  runUntilIdle();
+});

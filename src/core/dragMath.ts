@@ -19,7 +19,7 @@ const RUBBER_BAND_STIFFNESS = 0.55;
 const MAX_RUBBER_BAND_RATIO = 0.99;
 const VELOCITY_WINDOW_MS = 80;
 const MIN_VELOCITY_DURATION_MS = 1;
-const SAMPLE_CAPACITY = 16;
+const SAMPLE_CAPACITY = 32;
 const MILLISECONDS_PER_SECOND = 1000;
 
 export function clamp(value: number, min: number, max: number): number {

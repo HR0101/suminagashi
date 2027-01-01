@@ -9,7 +9,7 @@ import {
   type DragBounds,
   type DragPoint,
 } from "./dragMath.js";
-import type { Motion, MotionValues } from "./motion.js";
+import type { Motion, MotionElement, MotionValues } from "./motion.js";
 import { Spring, type SpringConfig } from "./springSolver.js";
 
 export type DragAxis = "both" | "x" | "y";
@@ -34,6 +34,10 @@ export interface DragOptions {
    * 関数を渡すと，ドラッグを始めるたびに呼ばれる．
    */
   bounds?: DragBounds | HTMLElement | (() => DragBounds | HTMLElement | null) | undefined;
+  /** ドラッグを開始できる要素または CSS セレクタ．省くと要素全体で開始する． */
+  handle?: string | Element | undefined;
+  /** ドラッグを開始しない子要素の CSS セレクタ． */
+  ignore?: string | undefined;
   /** 範囲を越えて引ける最大の距離（px）．0にすると端で止まる． */
   overdrag?: number | undefined;
   /** 離したあとに滑る長さ（秒）．速度にこの値を掛けた距離だけ進む．0にすると滑らない． */
@@ -43,6 +47,7 @@ export interface DragOptions {
   /** 収まる位置や端へ戻るときのばね．省いた項目は animate で指定した値を使う． */
   releaseSpring?: Partial<SpringConfig> | undefined;
   onStart?: (() => void) | undefined;
+  onMove?: ((point: Readonly<DragPoint>) => void) | undefined;
   onEnd?: ((release: Readonly<DragRelease>) => void) | undefined;
   /** 操作が打ち切られたときに呼ばれる．省いた場合は onEnd が canceled: true で呼ばれる． */
   onCancel?: ((release: Readonly<DragRelease>) => void) | undefined;
@@ -53,6 +58,10 @@ export interface Drag {
   readonly isDragging: boolean;
   /** 設定を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
   configure(options: DragOptions): void;
+  /** ドラッグ中であれば操作を打ち切って終了する． */
+  cancel(): void;
+  /** ドラッグ操作の有効・無効を切り替える． */
+  setEnabled(enabled: boolean): void;
   /** イベントの受け取りをやめ，要素のスタイルを元に戻す． */
   dispose(): void;
 }
@@ -68,8 +77,27 @@ const TOUCH_ACTIONS: Readonly<Record<DragAxis, string>> = { both: "none", x: "pa
 // 文字の入力や選択が必要な要素の上では，ドラッグを始めない．
 const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
 
+const activeDrags = new WeakMap<Motion<MotionElement>, Drag>();
+
 function sanitizeNonNegative(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value) ? Math.max(value, 0) : fallback;
+}
+
+function getEventElement(event: Event): Element | null {
+  const target =
+    (typeof event.composedPath === "function" ? event.composedPath()[0] : undefined) ??
+    event.target;
+  return target instanceof Element ? target : null;
+}
+
+function matchesHandle(target: Element | null, handle: DragOptions["handle"]): boolean {
+  if (!handle) {
+    return true;
+  }
+  if (!target) {
+    return false;
+  }
+  return typeof handle === "string" ? target.closest(handle) !== null : handle.contains(target);
 }
 
 /**
@@ -78,7 +106,11 @@ function sanitizeNonNegative(value: number | undefined, fallback: number): numbe
  * @param initialOptions 軸・範囲・滑り・スナップ等の初期設定．
  * @returns 設定変更と破棄を行う Drag コントローラ．
  */
-export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Drag {
+export function enableDrag(
+  motion: Motion<MotionElement>,
+  initialOptions: DragOptions = {},
+): Drag {
+  activeDrags.get(motion)?.dispose();
   const { element } = motion;
   const { style } = element;
   const { touchAction, userSelect, webkitUserSelect } = style;
@@ -86,6 +118,8 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
   let options: DragOptions = {};
   let usesX = true;
   let usesY = true;
+  let isEnabled = true;
+  let isDisposed = false;
   let pointerId: number | undefined;
   let isDragging = false;
   let clientX = 0;
@@ -106,12 +140,18 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
   }
 
   function handleDown(event: PointerEvent): void {
-    const isEditable = event.target instanceof Element && event.target.closest(EDITABLE_SELECTOR);
+    const targetElement = getEventElement(event);
+    const isEditable = targetElement?.closest(EDITABLE_SELECTOR) != null;
+    const isIgnored = options.ignore ? targetElement?.closest(options.ignore) != null : false;
     if (
+      !isEnabled ||
+      isDisposed ||
       pointerId !== undefined ||
       !event.isPrimary ||
       event.button !== PRIMARY_BUTTON ||
-      isEditable
+      isEditable ||
+      isIgnored ||
+      !matchesHandle(targetElement, options.handle)
     ) {
       return;
     }
@@ -184,6 +224,9 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
     return { ...(usesX && { x }), ...(usesY && { y }) };
   }
 
+  const handleDownListener: EventListener = (event) => handleDown(event as PointerEvent);
+  const handleCancelListener: EventListener = (event) => handleCancel(event as PointerEvent);
+
   function startDrag(event: PointerEvent): void {
     const x = motion.get("x");
     const y = motion.get("y");
@@ -196,7 +239,7 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
     grabY = invertRubberBand(y, bounds.top, bounds.bottom, overdrag) - event.clientY;
     tracker.reset();
     tracker.add(event.timeStamp, x, y);
-    element.addEventListener("lostpointercapture", handleCancel);
+    element.addEventListener("lostpointercapture", handleCancelListener);
     try {
       element.setPointerCapture(event.pointerId);
     } catch {
@@ -214,7 +257,10 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
       ),
     );
     // 指ではなく表示位置の速度を記録し，端で重くなっている間の速度も自然に引き継ぐ．
-    tracker.add(timeMs, motion.get("x"), motion.get("y"));
+    const currentX = motion.get("x");
+    const currentY = motion.get("y");
+    tracker.add(timeMs, currentX, currentY);
+    options.onMove?.({ x: currentX, y: currentY });
   }
 
   function release(velocity: DragPoint, canceled = false): void {
@@ -297,7 +343,7 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
     window.removeEventListener("pointermove", handleMove);
     window.removeEventListener("pointerup", handleUp);
     window.removeEventListener("pointercancel", handleCancel);
-    element.removeEventListener("lostpointercapture", handleCancel);
+    element.removeEventListener("lostpointercapture", handleCancelListener);
     if (capturedId !== undefined) {
       try {
         if (element.hasPointerCapture(capturedId)) {
@@ -339,24 +385,49 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
   // Safari は接頭辞の付いた名前だけに対応しているため，両方を指定する．
   style.userSelect = "none";
   style.webkitUserSelect = "none";
-  element.addEventListener("pointerdown", handleDown);
+  element.addEventListener("pointerdown", handleDownListener);
   element.addEventListener("dragstart", preventDefault);
 
-  return {
+  const dispose = (): void => {
+    if (isDisposed) {
+      return;
+    }
+    isDisposed = true;
+    unsubscribeDispose();
+    if (activeDrags.get(motion) === controller) {
+      activeDrags.delete(motion);
+    }
+    clearClickSuppression?.();
+    if (pointerId !== undefined) {
+      endPress();
+    }
+    element.removeEventListener("pointerdown", handleDownListener);
+    element.removeEventListener("dragstart", preventDefault);
+    Object.assign(style, { touchAction, userSelect, webkitUserSelect });
+  };
+
+  const controller: Drag = {
     get isDragging() {
       return isDragging;
     },
     configure,
-    dispose() {
-      clearClickSuppression?.();
+    cancel() {
       if (pointerId !== undefined) {
-        endPress();
+        cancelPress();
       }
-      element.removeEventListener("pointerdown", handleDown);
-      element.removeEventListener("dragstart", preventDefault);
-      Object.assign(style, { touchAction, userSelect, webkitUserSelect });
     },
+    setEnabled(enabled: boolean) {
+      isEnabled = enabled;
+      if (!enabled && pointerId !== undefined) {
+        cancelPress();
+      }
+    },
+    dispose,
   };
+
+  const unsubscribeDispose = motion.onDispose(dispose);
+  activeDrags.set(motion, controller);
+  return controller;
 }
 
 function preventDefault(event: Event): void {
@@ -364,7 +435,10 @@ function preventDefault(event: Event): void {
 }
 
 /** 動かせる範囲を，元の位置からのずれで求める． */
-function resolveBounds(motion: Motion, source: DragOptions["bounds"]): Required<DragBounds> {
+function resolveBounds(
+  motion: Motion<MotionElement>,
+  source: DragOptions["bounds"],
+): Required<DragBounds> {
   const bounds = (typeof source === "function" ? source() : source) ?? {};
   if (!("getBoundingClientRect" in bounds)) {
     const { left = -Infinity, right = Infinity, top = -Infinity, bottom = Infinity } = bounds;
