@@ -13,7 +13,10 @@ import {
 } from "../core/motion.js";
 import { Fluid, type FluidShapeOptions } from "../fluid/fluid.js";
 import type { FluidOptions } from "../fluid/fluidSurface.js";
+import { createFlow, type Flow, type FlowOptions } from "../flow/flow.js";
+import { createRipple, type Ripple, type RippleOptions } from "../ripple/ripple.js";
 import { createTide, type Tide, type TideOptions } from "../tide/tide.js";
+import { createVeil, type Veil, type VeilOptions } from "../veil/veil.js";
 
 type ElementRef = RefObject<HTMLElement | null>;
 
@@ -210,4 +213,104 @@ export function useTide(
     tide.current?.to(values);
   });
   return tide;
+}
+
+/**
+ * ref が指す要素の背面に，activeRef が指す選択要素間を流れる液体インジケータを描く．
+ */
+export function useFlow(
+  containerRef: ElementRef,
+  activeRef: ElementRef | null,
+  options: FlowOptions = {},
+): RefObject<Flow | null> {
+  const {
+    fill,
+    padding,
+    radius,
+    viscosity,
+    response,
+    dampingRatio,
+    cellSize,
+    mergeDistance,
+    stretch,
+    renderPath,
+    respectReducedMotion,
+  } = options;
+  const resolved: FlowOptions = {
+    fill,
+    padding,
+    radius,
+    viscosity,
+    response,
+    dampingRatio,
+    cellSize,
+    mergeDistance,
+    stretch,
+    renderPath,
+    respectReducedMotion,
+  };
+  const flow = useAttachment(containerRef, (element) => createFlow(element, resolved));
+
+  useBrowserLayoutEffect(() => {
+    flow.current?.configure(resolved);
+    flow.current?.select(activeRef?.current ?? null);
+  });
+  return flow;
+}
+
+/**
+ * ref が指す要素の背面に，タップやクリックに反応して広がる有機的な波紋を描く．
+ */
+export function useRipple(
+  ref: ElementRef,
+  options: RippleOptions = {},
+): RefObject<Ripple | null> {
+  const {
+    fill,
+    style,
+    trigger,
+    wobble,
+    response,
+    fadeResponse,
+    lineWidth,
+    maxRadius,
+    respectReducedMotion,
+  } = options;
+  const resolved: RippleOptions = {
+    fill,
+    style,
+    trigger,
+    wobble,
+    response,
+    fadeResponse,
+    lineWidth,
+    maxRadius,
+    respectReducedMotion,
+  };
+  const ripple = useAttachment(ref, (element) => createRipple(element, resolved));
+
+  useBrowserLayoutEffect(() => {
+    ripple.current?.configure(resolved);
+  });
+  return ripple;
+}
+
+/**
+ * ref が指す要素の任意の辺からたわみ・せり出しを行う液体膜を描く．
+ */
+export function useVeil(
+  ref: ElementRef,
+  progress: number,
+  options: Omit<VeilOptions, "progress"> = {},
+): RefObject<Veil | null> {
+  const { edge, fill, tension, response, dampingRatio, respectReducedMotion } = options;
+  const veil = useAttachment(ref, (element) =>
+    createVeil(element, { edge, fill, tension, response, dampingRatio, respectReducedMotion, progress }),
+  );
+
+  useBrowserLayoutEffect(() => {
+    veil.current?.configure({ fill, tension, response, dampingRatio, respectReducedMotion });
+    veil.current?.to(progress);
+  });
+  return veil;
 }

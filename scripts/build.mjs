@@ -6,6 +6,9 @@ import { build } from "esbuild";
 const ENTRIES = {
   "core/index": "src/core/index.ts",
   "fluid/index": "src/fluid/index.ts",
+  "flow/index": "src/flow/index.ts",
+  "ripple/index": "src/ripple/index.ts",
+  "veil/index": "src/veil/index.ts",
   "tide/index": "src/tide/index.ts",
   "react/index": "src/react/index.ts",
 };
@@ -15,7 +18,7 @@ const OUTPUT_DIRECTORY = "dist";
 const TARGET = "es2022";
 const BYTES_PER_KILOBYTE = 1024;
 const MAX_CORE_GZIP_BYTES = 7 * BYTES_PER_KILOBYTE;
-const MAX_TOTAL_GZIP_BYTES = 20 * BYTES_PER_KILOBYTE;
+const MAX_TOTAL_GZIP_BYTES = 26 * BYTES_PER_KILOBYTE;
 
 async function buildDistribution() {
   await rm(OUTPUT_DIRECTORY, { recursive: true, force: true });
