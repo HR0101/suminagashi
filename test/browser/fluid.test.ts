@@ -1,0 +1,239 @@
+import { animate } from "../../src/core/index.js";
+import { createFluid, Fluid } from "../../src/fluid/index.js";
+import {
+  copyCanvas,
+  createBox,
+  expect,
+  expectClose,
+  expectInkMatches,
+  findInk,
+  getCanvas,
+  test,
+  waitFrames,
+  waitUntilIdle,
+} from "./harness.js";
+
+const STAGE = "width:800px;height:500px";
+const CIRCLE = "position:absolute;width:60px;height:60px;border-radius:50%";
+
+function getCenter(element: HTMLElement): { x: number; y: number } {
+  const { left, top, width, height } = element.getBoundingClientRect();
+  return { x: left + width / 2, y: top + height / 2 };
+}
+
+test("余白・枠線・入れ子・小数の位置があっても，要素と液体の位置が一致する", async () => {
+  const stage = createBox(`${STAGE};margin:13.5px 21px;padding:17px;border:9px solid #ccc`);
+  const nested = createBox("position:relative;margin:31.3px 0 0 47.7px;padding:6px", stage);
+  const element = createBox("width:180px;height:90px;border-radius:24px", nested);
+  const fluid = createFluid(stage);
+  fluid.add(element);
+  await waitUntilIdle();
+  expectInkMatches(element);
+  animate(element).to({ x: 210, y: 130, scale: 1.3 });
+  await waitUntilIdle();
+  expectInkMatches(element);
+  fluid.dispose();
+});
+
+test("動いている途中も，同じフレームの要素の位置に描く", async () => {
+  const stage = createBox(STAGE);
+  const element = createBox(`${CIRCLE};left:40px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(element);
+  await waitUntilIdle();
+  animate(element).to({ x: 600 });
+  for (let sample = 0; sample < 12; sample++) {
+    await waitFrames(2);
+    expectInkMatches(element);
+  }
+  await waitUntilIdle();
+  fluid.dispose();
+});
+
+test("移動済みの要素を加えても，要素の大きさが変わっても，位置が合う", async () => {
+  const stage = createBox(STAGE);
+  const element = createBox(`${CIRCLE};left:40px;top:60px`, stage);
+  const motion = animate(element);
+  motion.set({ x: 150, y: 90, scale: 0.8 });
+  await waitUntilIdle();
+  const fluid = createFluid(stage);
+  fluid.add(element);
+  await waitUntilIdle();
+  expectInkMatches(element);
+  element.style.width = "160px";
+  element.style.height = "110px";
+  await waitUntilIdle();
+  expectInkMatches(element);
+  // 大きさを変えずに配置だけを変えた場合は，refresh で追いつく．
+  element.style.left = "300px";
+  fluid.refresh();
+  expectInkMatches(element);
+  fluid.dispose();
+});
+
+test("近い要素はつながり，bondTo で外した相手とは糸で結ばれない", async () => {
+  const stage = createBox(STAGE);
+  // 輪郭の間隔は，面で混ざる距離より遠く，糸でつながる距離より近い20px．
+  const [first, second, third] = [100, 180, 260].map((left) =>
+    createBox(`${CIRCLE};left:${left}px;top:200px`, stage),
+  ) as [HTMLElement, HTMLElement, HTMLElement];
+  // 相手を限る要素を，ほかの要素より先に登録しても後に登録しても，指定が守られる．
+  for (const order of [[third, first, second], [first, second, third]]) {
+    const fluid = new Fluid({ mergeDistance: 26 });
+    for (const element of order) {
+      fluid.add(element, element === third ? { bondTo: () => [first] } : {});
+    }
+    fluid.attach(stage);
+    await waitUntilIdle();
+    const ranges = findInk("row", getCenter(first).y);
+    expect(ranges.length === 2, `液体の数: ${ranges.length}`);
+    expectClose(ranges[0]!.end, second.getBoundingClientRect().right, 3, "1つ目と2つ目がつながる");
+    fluid.dispose();
+  }
+});
+
+test("引き離すと伸びてからちぎれ，ループが止まる", async () => {
+  const stage = createBox(STAGE);
+  const left = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const right = createBox(`${CIRCLE};left:170px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(left);
+  fluid.add(right);
+  await waitUntilIdle();
+  const { y } = getCenter(left);
+  expect(findInk("row", y).length === 1, "最初はつながっている");
+  const motion = animate(right);
+  motion.to({ x: 30 });
+  await waitFrames(20);
+  expect(findInk("row", y).length === 1, "つながる距離を超えても，しばらくは糸が残る");
+  await waitUntilIdle();
+  expect(findInk("row", y).length === 2, "止まっていれば，やがて切れる");
+  fluid.dispose();
+});
+
+test("動きを使わずに配置だけを変えても，糸がつながる・切れるところまで進む", async () => {
+  const stage = createBox(STAGE);
+  const fixed = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const moved = createBox(`${CIRCLE};left:170px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(fixed);
+  fluid.add(moved);
+  await waitUntilIdle();
+  // 輪郭の間隔は，順に40px（つながる距離と切れる距離の間），200px，10px．
+  for (const [left, expected] of [[200, 2], [360, 2], [170, 1]] as const) {
+    moved.style.left = `${left}px`;
+    fluid.refresh();
+    await waitUntilIdle();
+    const count = findInk("row", getCenter(fixed).y).length;
+    expect(count === expected, `left ${left}px: 液体の数 ${count}（期待した値 ${expected}）`);
+  }
+  fluid.dispose();
+});
+
+test("要素が1つもない間は何も描かず，あとから加えると描き始める", async () => {
+  const stage = createBox(STAGE);
+  const fluid = createFluid(stage);
+  await waitUntilIdle();
+  expect(findInk("row", 230).length === 0, "何も描かれない");
+  const element = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  fluid.add(element);
+  await waitUntilIdle();
+  expectInkMatches(element);
+  fluid.remove(element);
+  await waitUntilIdle();
+  expect(findInk("row", 230).length === 0, "最後の要素を外すと消える");
+  fluid.dispose();
+});
+
+test("動きを減らす設定では，糸の伸び縮みを省く", async () => {
+  await window.setReducedMotion(true);
+  const stage = createBox(STAGE);
+  const left = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const right = createBox(`${CIRCLE};left:170px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(left);
+  fluid.add(right);
+  await waitUntilIdle();
+  animate(right).to({ x: 30 });
+  await waitFrames(3);
+  const count = findInk("row", getCenter(left).y).length;
+  await window.setReducedMotion(false);
+  expect(count === 2, `液体の数: ${count}`);
+  fluid.dispose();
+});
+
+test("外した要素と透明な要素の液体は消える", async () => {
+  const stage = createBox(STAGE);
+  const kept = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const removed = createBox(`${CIRCLE};left:300px;top:200px`, stage);
+  const hidden = createBox(`${CIRCLE};left:500px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  for (const element of [kept, removed, hidden]) {
+    fluid.add(element);
+  }
+  await waitUntilIdle();
+  expect(findInk("row", getCenter(kept).y).length === 3, "最初は3つ");
+  fluid.remove(removed);
+  animate(hidden).to({ opacity: 0 });
+  await waitUntilIdle();
+  expectInkMatches(kept);
+  fluid.dispose();
+});
+
+test("動きが先に破棄されても，液体は元の位置に戻り，次の動きにも付いていく", async () => {
+  const stage = createBox(STAGE);
+  const element = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(element);
+  const motion = animate(element);
+  motion.to({ x: 200 });
+  await waitUntilIdle();
+  motion.dispose();
+  await waitUntilIdle();
+  expectInkMatches(element);
+  animate(element).to({ x: 90, y: 40 });
+  await waitUntilIdle();
+  expectInkMatches(element);
+  fluid.dispose();
+});
+
+test("背景より手前，文字より奥に描き，破棄すると元に戻る", async () => {
+  const stage = createBox(`${STAGE};background:#fff`);
+  const element = createBox("width:120px;height:80px", stage);
+  const originalStyle = stage.style.cssText;
+  const fluid = createFluid(stage);
+  fluid.add(element);
+  await waitUntilIdle();
+  const { x, y } = getCenter(element);
+  expect(document.elementFromPoint(x, y) === element, "操作は要素に届く");
+  expect(getComputedStyle(getCanvas()).zIndex === "-1", "Canvasは奥にある");
+  expect(getComputedStyle(stage).isolation === "isolate", "重なりは中で完結する");
+  fluid.dispose();
+  expect(document.querySelector("canvas") === null, "Canvasが残っている");
+  expect(stage.style.cssText === originalStyle, `スタイル: ${stage.style.cssText}`);
+  fluid.attach(stage);
+  fluid.add(element);
+  await waitUntilIdle();
+  expectInkMatches(element);
+  fluid.dispose();
+});
+
+test("色とつながる距離をあとから変えられる", async () => {
+  const stage = createBox(STAGE);
+  const left = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const right = createBox(`${CIRCLE};left:190px;top:200px`, stage);
+  const fluid = createFluid(stage, { fill: "#000000" });
+  fluid.add(left);
+  fluid.add(right);
+  await waitUntilIdle();
+  const { y } = getCenter(left);
+  expect(findInk("row", y).length === 2, "最初は離れている");
+  fluid.configure({ mergeDistance: 40, fill: "#ff0000" });
+  await waitUntilIdle();
+  expect(findInk("row", y).length === 1, "距離を広げるとつながる");
+  const canvas = getCanvas();
+  const ratio = canvas.width / canvas.clientWidth;
+  const [red] = copyCanvas(canvas).getImageData(130 * ratio, 230 * ratio, 1, 1).data;
+  expect(red === 255, `赤の値: ${red}`);
+  fluid.dispose();
+});

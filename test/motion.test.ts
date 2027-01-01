@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { animate } from "../src/core/motion.js";
+import {
+  advanceFrame,
+  countPendingFrames,
+  createElement,
+  reducedMotion,
+  runUntilIdle,
+} from "./fakeBrowser.js";
+
+afterEach(() => {
+  reducedMotion.matches = false;
+  runUntilIdle();
+});
+
+test("目標に届いたら正確な値を書き込み，ループを止める", () => {
+  const { fake, element } = createElement();
+  const motion = animate(element);
+  motion.to({ x: 200, scale: 1.1, rotate: 30 });
+  runUntilIdle();
+  assert.equal(fake.style["transform"], "translate(200px, 0px) rotate(30deg) scale(1.1)");
+  assert.equal(countPendingFrames(), 0);
+  assert.equal(fake.style["willChange"], "");
+});
+
+test("1フレームに何度指示しても，書き込みは1回だけ", () => {
+  const { fake, element } = createElement();
+  const motion = animate(element);
+  for (let index = 1; index <= 20; index++) {
+    motion.set({ x: index, y: index * 2 });
+  }
+  motion.to({ scale: 2 });
+  assert.equal(fake.writes["transform"] ?? 0, 0);
+  advanceFrame();
+  assert.equal(fake.writes["transform"], 1);
+});
+
+test("値が変わらない静止中の要素には書き込まない", () => {
+  const { fake, element } = createElement();
+  const motion = animate(element);
+  motion.set({ x: 10 });
+  runUntilIdle();
+  const writeCount = fake.writes["transform"];
+  motion.set({ x: 10 });
+  runUntilIdle();
+  assert.equal(fake.writes["transform"], writeCount);
+});
+
+test("動作中に目標を変えても，位置と速度が途切れない", () => {
+  const { element } = createElement();
+  const motion = animate(element);
+  motion.to({ x: 300 });
+  for (let frame = 0; frame < 8; frame++) {
+    advanceFrame();
+  }
+  const position = motion.get("x");
+  const velocity = motion.getVelocity("x");
+  motion.to({ x: -100 });
+  assert.equal(motion.get("x"), position);
+  assert.equal(motion.getVelocity("x"), velocity);
+  advanceFrame(0.01);
+  assert.ok(Math.abs(motion.get("x") - position) < 0.1);
+});
+
+test("同じ要素には同じ Motion を返す", () => {
+  const { element } = createElement();
+  assert.equal(animate(element), animate(element, { response: 0.2 }));
+  const first = animate(element);
+  first.dispose();
+  assert.notEqual(animate(element), first);
+});
+
+test("不正な値は，ほかの値も含めて一切反映しない", () => {
+  const { element } = createElement();
+  const motion = animate(element);
+  assert.throws(() => motion.to({ x: 50, y: Number.NaN }), RangeError);
+  assert.throws(() => motion.set({ x: Infinity }), RangeError);
+  assert.throws(() => motion.to({ x: 1 }, { velocity: { x: Number.NaN } }), RangeError);
+  assert.throws(() => motion.to({ width: 10 } as never), TypeError);
+  assert.equal(motion.getTarget("x"), 0);
+  assert.equal(countPendingFrames(), 0);
+});
+
+test("更新の通知の中で新しい目標を渡しても，動きが止まらない", () => {
+  const { element } = createElement();
+  const motion = animate(element);
+  let hasReturned = false;
+  motion.onUpdate(() => {
+    if (!hasReturned && motion.get("x") === 100) {
+      hasReturned = true;
+      motion.to({ x: 0 });
+    }
+  });
+  motion.to({ x: 100 });
+  runUntilIdle();
+  assert.equal(hasReturned, true);
+  assert.equal(motion.get("x"), 0);
+});
+
+test("settled は静止で true，破棄で false になり，途中の目標変更では解決しない", async () => {
+  const { element } = createElement();
+  const motion = animate(element);
+  motion.to({ x: 100 });
+  let result: boolean | undefined;
+  const waiting = motion.settled().then((isSettled) => {
+    result = isSettled;
+  });
+  advanceFrame();
+  motion.to({ x: 50 });
+  await Promise.resolve();
+  assert.equal(result, undefined);
+  runUntilIdle();
+  await waiting;
+  assert.equal(result, true);
+
+  motion.to({ x: 0 });
+  const disposed = motion.settled();
+  motion.dispose();
+  assert.equal(await disposed, false);
+});
+
+test("破棄するとスタイルが元に戻り，あとから呼んでも動かない", () => {
+  const { fake, element } = createElement();
+  fake.style["transform"] = "skewX(4deg)";
+  const motion = animate(element);
+  motion.to({ x: 100, opacity: 0.5 });
+  advanceFrame();
+  motion.dispose();
+  assert.equal(fake.style["transform"], "skewX(4deg)");
+  assert.equal(fake.style["opacity"], "");
+  assert.equal(fake.style["willChange"], "");
+  motion.to({ x: 500 });
+  assert.equal(countPendingFrames(), 0);
+});
+
+test("動きを減らす設定では，移動は即座に終わり，不透明度だけが変化する", () => {
+  reducedMotion.matches = true;
+  const { element } = createElement();
+  const motion = animate(element);
+  motion.to({ x: 300, opacity: 0 });
+  advanceFrame();
+  assert.equal(motion.get("x"), 300);
+  assert.ok(motion.get("opacity") > 0 && motion.get("opacity") < 1);
+  motion.configure({ respectReducedMotion: false });
+  motion.to({ x: 0 });
+  advanceFrame();
+  assert.ok(motion.get("x") > 0);
+});
+
+test("弾んで行き過ぎても，不透明度は0から1の範囲で書き込む", () => {
+  const { fake, element } = createElement();
+  const motion = animate(element, { response: 0.3, dampingRatio: 0.3 });
+  motion.to({ opacity: 0 });
+  while (countPendingFrames() > 0) {
+    advanceFrame();
+    const written = Number(fake.style["opacity"]);
+    assert.ok(written >= 0 && written <= 1, `${written}`);
+  }
+});
+
+test("経過時間が0のフレームでは，位置も速度も変わらない", () => {
+  const { element } = createElement();
+  const motion = animate(element);
+  motion.to({ x: 200 }, { velocity: { x: 300 }, spring: { response: 0.7, dampingRatio: 1 } });
+  advanceFrame(0);
+  assert.equal(motion.get("x"), 0);
+  assert.equal(motion.getVelocity("x"), 300);
+});
+
+test("ばねの一部だけを指定すると，残りは要素の設定を引き継ぐ", () => {
+  const { element: first } = createElement();
+  const { element: second } = createElement();
+  const partial = animate(first, { response: 0.4, dampingRatio: 0.3 });
+  const full = animate(second, { response: 0.2, dampingRatio: 0.3 });
+  partial.to({ x: 100 }, { spring: { response: 0.2 } });
+  full.to({ x: 100 });
+  for (let frame = 0; frame < 6; frame++) {
+    advanceFrame();
+    assert.equal(partial.get("x"), full.get("x"));
+  }
+  partial.configure({ response: 0.2 });
+  partial.to({ x: 0 });
+  full.to({ x: 0 });
+  advanceFrame();
+  assert.equal(partial.get("x"), full.get("x"));
+});

@@ -1,0 +1,60 @@
+{
+  "name": "suminagashi",
+  "version": "0.0.0",
+  "private": true,
+  "description": "ばね物理による追従と，液体のような融合を扱う軽量なUIアニメーションライブラリ",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
+    },
+    "./fluid": {
+      "types": "./dist/fluid/index.d.ts",
+      "import": "./dist/fluid/index.js"
+    },
+    "./tide": {
+      "types": "./dist/tide/index.d.ts",
+      "import": "./dist/tide/index.js"
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "import": "./dist/react/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node scripts/test.mjs",
+    "test:browser": "node scripts/testBrowser.mjs",
+    "dev": "node scripts/dev.mjs",
+    "bench": "node scripts/bench.mjs",
+    "bench:safari": "node scripts/benchSafari.mjs"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2"
+  }
+}

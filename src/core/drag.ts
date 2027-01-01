@@ -1,0 +1,341 @@
+// 要素を指やマウスで動かす．指に1対1で追従し，離すと速度を引き継いで滑るか，指定した位置に収まる．
+
+import {
+  applyRubberBand,
+  clamp,
+  findNearest,
+  invertRubberBand,
+  VelocityTracker,
+  type DragBounds,
+  type DragPoint,
+} from "./dragMath.js";
+import type { Motion, MotionValues } from "./motion.js";
+import { Spring, type SpringConfig } from "./springSolver.js";
+
+export type DragAxis = "both" | "x" | "y";
+
+/** 離した瞬間の状態．projected は，滑った先の位置を範囲内に収めた値． */
+export interface DragRelease {
+  x: number;
+  y: number;
+  velocityX: number;
+  velocityY: number;
+  projectedX: number;
+  projectedY: number;
+}
+
+export interface DragOptions {
+  /** 動かせる向き．既定は "both"． */
+  axis?: DragAxis | undefined;
+  /**
+   * 動かせる範囲．要素を渡すと，その内側に収める（ドラッグの開始時に大きさを読む）．
+   * 関数を渡すと，ドラッグを始めるたびに呼ばれる．
+   */
+  bounds?: DragBounds | HTMLElement | (() => DragBounds | HTMLElement | null) | undefined;
+  /** 範囲を越えて引ける最大の距離（px）．0にすると端で止まる． */
+  overdrag?: number | undefined;
+  /** 離したあとに滑る長さ（秒）．速度にこの値を掛けた距離だけ進む．0にすると滑らない． */
+  glide?: number | undefined;
+  /** 離したあとに収まる位置．候補の一覧か，位置を決める関数を渡す． */
+  snapTo?: readonly DragPoint[] | ((release: Readonly<DragRelease>) => DragPoint) | undefined;
+  /** 収まる位置や端へ戻るときのばね．省いた項目は animate で指定した値を使う． */
+  releaseSpring?: Partial<SpringConfig> | undefined;
+  onStart?: (() => void) | undefined;
+  onEnd?: ((release: Readonly<DragRelease>) => void) | undefined;
+}
+
+export interface Drag {
+  /** 実際に動かしている間だけ true になる．押しただけの段階では false のまま． */
+  readonly isDragging: boolean;
+  /** 設定を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
+  configure(options: DragOptions): void;
+  /** イベントの受け取りをやめ，要素のスタイルを元に戻す． */
+  dispose(): void;
+}
+
+const DEFAULT_OVERDRAG = 90;
+const DEFAULT_GLIDE_SECONDS = 0.25;
+// 押したあと，この距離（px）を超えて動いたらドラッグとみなす．
+const START_DISTANCE = 4;
+const PRIMARY_BUTTON = 0;
+// ドラッグの直後に届くクリックを無視する時間．
+const CLICK_GRACE_MS = 50;
+const TOUCH_ACTIONS: Readonly<Record<DragAxis, string>> = { both: "none", x: "pan-y", y: "pan-x" };
+// 文字の入力や選択が必要な要素の上では，ドラッグを始めない．
+const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
+
+/** animate で作った動きに，ドラッグの操作を付ける． */
+export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Drag {
+  const { element } = motion;
+  const { style } = element;
+  const { touchAction, userSelect, webkitUserSelect } = style;
+  const tracker = new VelocityTracker();
+  let options: DragOptions = {};
+  let usesX = true;
+  let usesY = true;
+  let pointerId: number | undefined;
+  let isDragging = false;
+  let clientX = 0;
+  let clientY = 0;
+  // 指の位置に足すと，範囲による補正をかける前の要素の位置になる値．
+  let grabX = 0;
+  let grabY = 0;
+  let interruptedTarget: MotionValues | undefined;
+  let bounds: Required<DragBounds> = resolveBounds(motion, undefined);
+
+  function configure(next: DragOptions): void {
+    options = { ...options, ...next };
+    const axis = options.axis ?? "both";
+    usesX = axis !== "y";
+    usesY = axis !== "x";
+    style.touchAction = TOUCH_ACTIONS[axis];
+  }
+
+  function handleDown(event: PointerEvent): void {
+    const isEditable = event.target instanceof Element && event.target.closest(EDITABLE_SELECTOR);
+    if (
+      pointerId !== undefined ||
+      !event.isPrimary ||
+      event.button !== PRIMARY_BUTTON ||
+      isEditable
+    ) {
+      return;
+    }
+    pointerId = event.pointerId;
+    clientX = event.clientX;
+    clientY = event.clientY;
+    catchMotion();
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleCancel);
+  }
+
+  function handleMove(event: PointerEvent): void {
+    if (event.pointerId !== pointerId) {
+      return;
+    }
+    // 画面の外でボタンを離すと pointerup が届かないことがあるため，ここでも確かめる．
+    if (event.buttons === 0) {
+      cancelPress();
+      return;
+    }
+    if (!isDragging) {
+      const movedX = usesX ? event.clientX - clientX : 0;
+      const movedY = usesY ? event.clientY - clientY : 0;
+      if (Math.hypot(movedX, movedY) >= START_DISTANCE) {
+        startDrag(event);
+      }
+      return;
+    }
+    clientX = event.clientX;
+    clientY = event.clientY;
+    follow(event.timeStamp);
+  }
+
+  function handleUp(event: PointerEvent): void {
+    if (event.pointerId !== pointerId) {
+      return;
+    }
+    if (!isDragging) {
+      cancelPress();
+      return;
+    }
+    const velocity = tracker.estimate(event.timeStamp);
+    endPress();
+    suppressNextClick();
+    release(velocity);
+  }
+
+  /** スクロールへの切り替えや要素の削除などで，ブラウザが操作を打ち切った場合． */
+  function handleCancel(event: PointerEvent): void {
+    if (event.pointerId === pointerId) {
+      cancelPress();
+    }
+  }
+
+  /** 動いている途中で押されたら，その場で止める． */
+  function catchMotion(): void {
+    const x = motion.get("x");
+    const y = motion.get("y");
+    const target = pickAxes(motion.getTarget("x"), motion.getTarget("y"));
+    motion.setHeld(true);
+    if (x !== (target.x ?? x) || y !== (target.y ?? y)) {
+      interruptedTarget = target;
+      motion.set(pickAxes(x, y));
+    }
+  }
+
+  /** ドラッグで動かす向きだけを取り出す．動かさない向きは，続いている動きに任せる． */
+  function pickAxes(x: number, y: number): MotionValues {
+    return { ...(usesX && { x }), ...(usesY && { y }) };
+  }
+
+  function startDrag(event: PointerEvent): void {
+    const x = motion.get("x");
+    const y = motion.get("y");
+    const overdrag = options.overdrag ?? DEFAULT_OVERDRAG;
+    isDragging = true;
+    interruptedTarget = undefined;
+    bounds = resolveBounds(motion, options.bounds);
+    // ドラッグと判定した地点を基準にし，判定までに動いた分だけ要素が飛ぶのを防ぐ．
+    grabX = invertRubberBand(x, bounds.left, bounds.right, overdrag) - event.clientX;
+    grabY = invertRubberBand(y, bounds.top, bounds.bottom, overdrag) - event.clientY;
+    tracker.reset();
+    tracker.add(event.timeStamp, x, y);
+    element.addEventListener("lostpointercapture", handleCancel);
+    element.setPointerCapture(event.pointerId);
+    options.onStart?.();
+  }
+
+  function follow(timeMs: number): void {
+    const overdrag = options.overdrag ?? DEFAULT_OVERDRAG;
+    motion.set(
+      pickAxes(
+        applyRubberBand(clientX + grabX, bounds.left, bounds.right, overdrag),
+        applyRubberBand(clientY + grabY, bounds.top, bounds.bottom, overdrag),
+      ),
+    );
+    // 指ではなく表示位置の速度を記録し，端で重くなっている間の速度も自然に引き継ぐ．
+    tracker.add(timeMs, motion.get("x"), motion.get("y"));
+  }
+
+  function release(velocity: DragPoint): void {
+    const x = motion.get("x");
+    const y = motion.get("y");
+    // 動きを減らす設定では，離した場所から遠くへ飛ばさない．
+    const glide = motion.isReduced() ? 0 : Math.max(options.glide ?? DEFAULT_GLIDE_SECONDS, 0);
+    const glideX = x + velocity.x * glide;
+    const glideY = y + velocity.y * glide;
+    const result: DragRelease = {
+      x,
+      y,
+      velocityX: velocity.x,
+      velocityY: velocity.y,
+      projectedX: clamp(glideX, bounds.left, bounds.right),
+      projectedY: clamp(glideY, bounds.top, bounds.bottom),
+    };
+    const target = chooseTarget(result);
+    if (usesX) {
+      settleAxis("x", target.x, glideX, velocity.x, glide);
+    }
+    if (usesY) {
+      settleAxis("y", target.y, glideY, velocity.y, glide);
+    }
+    options.onEnd?.(result);
+  }
+
+  function chooseTarget(result: DragRelease): DragPoint {
+    const { snapTo } = options;
+    if (typeof snapTo === "function") {
+      return snapTo(result);
+    }
+    return findNearest(snapTo ?? [], result.projectedX, result.projectedY);
+  }
+
+  /** 滑った先がそのまま目標なら減速するだけ，そうでなければばねで引き寄せる． */
+  function settleAxis(
+    axis: "x" | "y",
+    target: number,
+    glideTarget: number,
+    velocity: number,
+    glide: number,
+  ): void {
+    let spring = options.releaseSpring;
+    let startVelocity = velocity;
+    if (target === glideTarget) {
+      // 臨界減衰のばねで，目標を「速度×滑る秒数」先に置くと，指数的に減速する動きと一致する．
+      // 滑らない設定で速度を残すと行き過ぎてから戻るため，その場合は速度を捨てる．
+      spring = glide > 0 ? new Spring({ response: 2 * Math.PI * glide, dampingRatio: 1 }) : spring;
+      startVelocity = glide > 0 ? velocity : 0;
+    }
+    motion.to({ [axis]: target }, { velocity: { [axis]: startVelocity }, ...(spring && { spring }) });
+  }
+
+  /** 押しただけで離した場合や，操作が打ち切られた場合に，元の動きへ戻す． */
+  function cancelPress(): void {
+    const wasDragging = isDragging;
+    const target = interruptedTarget;
+    endPress();
+    if (wasDragging) {
+      release({ x: 0, y: 0 });
+    } else if (target) {
+      motion.to(target);
+    }
+  }
+
+  function endPress(): void {
+    const capturedId = pointerId;
+    pointerId = undefined;
+    isDragging = false;
+    interruptedTarget = undefined;
+    window.removeEventListener("pointermove", handleMove);
+    window.removeEventListener("pointerup", handleUp);
+    window.removeEventListener("pointercancel", handleCancel);
+    element.removeEventListener("lostpointercapture", handleCancel);
+    if (capturedId !== undefined && element.hasPointerCapture(capturedId)) {
+      element.releasePointerCapture(capturedId);
+    }
+    motion.setHeld(false);
+  }
+
+  configure(initialOptions);
+  // Safari は接頭辞の付いた名前だけに対応しているため，両方を指定する．
+  style.userSelect = "none";
+  style.webkitUserSelect = "none";
+  element.addEventListener("pointerdown", handleDown);
+  element.addEventListener("dragstart", preventDefault);
+
+  return {
+    get isDragging() {
+      return isDragging;
+    },
+    configure,
+    dispose() {
+      if (pointerId !== undefined) {
+        cancelPress();
+      }
+      element.removeEventListener("pointerdown", handleDown);
+      element.removeEventListener("dragstart", preventDefault);
+      Object.assign(style, { touchAction, userSelect, webkitUserSelect });
+    },
+  };
+}
+
+function preventDefault(event: Event): void {
+  event.preventDefault();
+}
+
+/** ドラッグの終わりをボタンなどのクリックと取り違えないようにする． */
+function suppressNextClick(): void {
+  const suppress = (event: Event): void => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const listenerOptions = { capture: true, once: true };
+  window.addEventListener("click", suppress, listenerOptions);
+  setTimeout(() => window.removeEventListener("click", suppress, listenerOptions), CLICK_GRACE_MS);
+}
+
+/** 動かせる範囲を，元の位置からのずれで求める． */
+function resolveBounds(motion: Motion, source: DragOptions["bounds"]): Required<DragBounds> {
+  const bounds = (typeof source === "function" ? source() : source) ?? {};
+  if (!("getBoundingClientRect" in bounds)) {
+    const { left = -Infinity, right = Infinity, top = -Infinity, bottom = Infinity } = bounds;
+    return { left, right, top, bottom };
+  }
+  const outer = bounds.getBoundingClientRect();
+  const inner = motion.element.getBoundingClientRect();
+  const x = motion.get("x");
+  const y = motion.get("y");
+  const left = x + outer.left - inner.left;
+  const right = x + outer.right - inner.right;
+  const top = y + outer.top - inner.top;
+  const bottom = y + outer.bottom - inner.bottom;
+  // 範囲より要素が大きい場合は左右が逆転するため，小さい方を最小値にする．
+  return {
+    left: Math.min(left, right),
+    right: Math.max(left, right),
+    top: Math.min(top, bottom),
+    bottom: Math.max(top, bottom),
+  };
+}

@@ -1,0 +1,252 @@
+// animate で動く要素の背後に，同じ動きをする液体を描く．
+// 液体は背面のCanvasに描き，要素の文字や操作は通常のDOMのまま残す．
+
+import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { startTask, type FrameTask } from "../core/frameLoop.js";
+import { animate, type Motion } from "../core/motion.js";
+import { prefersReducedMotion } from "../core/motionPreference.js";
+import type { FluidShape } from "./field.js";
+import { FluidSurface, type FluidOptions } from "./fluidSurface.js";
+
+export interface FluidShapeOptions {
+  /** 角の丸み（px）．省くと，要素の border-radius（左上）を使う． */
+  radius?: number;
+  /**
+   * 糸で結ぶ相手の要素．省くと，登録されているすべての要素と結ばれる．
+   * メニューの項目を親とだけ結びたい場合などに使う．関数を渡すと，実際に結ぶときに呼ばれる．
+   */
+  bondTo?: readonly HTMLElement[] | (() => readonly (HTMLElement | null)[]);
+}
+
+/** 登録した要素1つ分の情報．home は，動かす前の中心の位置． */
+interface Member {
+  readonly element: HTMLElement;
+  readonly options: FluidShapeOptions;
+  readonly shape: FluidShape;
+  motion: Motion;
+  unsubscribe: () => void;
+  isOnSurface: boolean;
+  homeX: number;
+  homeY: number;
+  halfWidth: number;
+  halfHeight: number;
+  radius: number;
+}
+
+/** Canvasとつながっている間だけ持つもの． */
+interface Attachment {
+  readonly container: HTMLElement;
+  readonly surface: FluidSurface;
+  readonly backdrop: Backdrop;
+  width: number;
+  height: number;
+}
+
+const PERCENT = 100;
+
+export class Fluid {
+  readonly #options: FluidOptions;
+  readonly #members = new Map<HTMLElement, Member>();
+  #attachment: Attachment | undefined;
+
+  constructor(options: FluidOptions = {}) {
+    this.#options = { ...options };
+  }
+
+  /** 液体を描く場所を決める．要素の登録は，これより前でも後でもよい． */
+  attach(container: HTMLElement): void {
+    this.detach();
+    const canvas = document.createElement("canvas");
+    const surface = new FluidSurface(canvas, this.#options);
+    // 大きさの通知は，監視を始めた直後にも1回届く．測定と最初の描画はその中でまとめて行う．
+    const backdrop = placeBackdrop(container, canvas, () => this.refresh());
+    this.#attachment = { container, surface, backdrop, width: 0, height: 0 };
+    for (const member of this.#members.values()) {
+      backdrop.observer.observe(member.element);
+    }
+  }
+
+  /** 要素を液体に加える．要素の背景は，液体が見えるように透明にしておく． */
+  add(element: HTMLElement, options: FluidShapeOptions = {}): void {
+    this.remove(element);
+    const member: Member = {
+      element,
+      options,
+      shape: { centerX: 0, centerY: 0, halfWidth: 0, halfHeight: 0, radius: 0, blend: 1 },
+      motion: animate(element),
+      unsubscribe: () => {},
+      isOnSurface: false,
+      homeX: 0,
+      homeY: 0,
+      halfWidth: 0,
+      halfHeight: 0,
+      radius: 0,
+    };
+    this.#members.set(element, member);
+    this.#follow(member);
+    this.#attachment?.backdrop.observer.observe(element);
+  }
+
+  /** 要素を液体から外す．要素の動きはそのまま残る． */
+  remove(element: HTMLElement): void {
+    const member = this.#members.get(element);
+    if (!member) {
+      return;
+    }
+    member.unsubscribe();
+    this.#members.delete(element);
+    this.#attachment?.backdrop.observer.unobserve(element);
+    this.#attachment?.surface.removeShape(member.shape);
+    this.#requestDraw();
+  }
+
+  /** つながる間隔や色を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
+  configure(options: FluidOptions): void {
+    const current = this.#options;
+    const names = Object.keys(options) as (keyof FluidOptions)[];
+    if (names.every((name) => options[name] === current[name])) {
+      return;
+    }
+    Object.assign(current, options);
+    this.#attachment?.surface.configure(current);
+    this.#requestDraw();
+  }
+
+  /**
+   * 要素の位置と大きさを測り直して描く．大きさが変わった場合は自動で呼ばれる．
+   * 大きさを変えずに要素の配置だけを変えた場合は，これを呼ぶ．
+   */
+  refresh(): void {
+    const attachment = this.#attachment;
+    if (!attachment) {
+      return;
+    }
+    const { container, surface } = attachment;
+    attachment.width = container.clientWidth;
+    attachment.height = container.clientHeight;
+    const frame = container.getBoundingClientRect();
+    const originX = frame.left + container.clientLeft - container.scrollLeft;
+    const originY = frame.top + container.clientTop - container.scrollTop;
+    for (const member of this.#members.values()) {
+      measureMember(member, originX, originY);
+      if (!member.isOnSurface) {
+        surface.addShape(member.shape, this.#findPartners(member));
+        member.isOnSurface = true;
+      }
+    }
+    // 配置が変わると，糸が伸び始めたり切れ始めたりする．動いている糸があれば，続きをループに任せる．
+    if (this.#draw(0)) {
+      this.#requestDraw();
+    }
+  }
+
+  /** 液体を消し，すべての要素の登録も外す． */
+  dispose(): void {
+    for (const member of this.#members.values()) {
+      member.unsubscribe();
+    }
+    this.#members.clear();
+    this.detach();
+  }
+
+  /** 液体を消す．要素の登録は残るので，attach を呼ぶと同じ要素で描き直す． */
+  detach(): void {
+    if (!this.#attachment) {
+      return;
+    }
+    this.#attachment.backdrop.remove();
+    this.#attachment = undefined;
+    for (const member of this.#members.values()) {
+      member.isOnSurface = false;
+    }
+  }
+
+  /** 要素の動きを受け取る．動きが先に破棄された場合は，新しく作られたものに付け替える． */
+  #follow(member: Member): void {
+    member.unsubscribe = member.motion.onUpdate(() => {
+      if (member.motion.isDisposed) {
+        member.motion = animate(member.element);
+        this.#follow(member);
+      }
+      this.#requestDraw();
+    });
+  }
+
+  /** 既に加わっている図形のうち，互いに結ぶことを認めているものを選ぶ． */
+  #findPartners(member: Member): FluidShape[] {
+    return [...this.#members.values()]
+      .filter((other) => other.isOnSurface && allowsBond(member, other) && allowsBond(other, member))
+      .map((other) => other.shape);
+  }
+
+  #requestDraw(): void {
+    if (this.#attachment) {
+      startTask(this.#draw, "render");
+    }
+  }
+
+  /** すべての要素が進んだあとに呼ばれ，同じフレームの位置で液体を描く． */
+  readonly #draw: FrameTask = (deltaSeconds) => {
+    if (!this.#attachment) {
+      return false;
+    }
+    const { surface, width, height } = this.#attachment;
+    // 画素の細かさは，別の画面へ移すと変わるため毎回渡す．同じなら何も起こらない．
+    surface.resize(width, height, devicePixelRatio);
+    for (const member of this.#members.values()) {
+      updateShape(member);
+    }
+    let isMoving = false;
+    if (prefersReducedMotion()) {
+      surface.settle();
+    } else {
+      isMoving = surface.step(deltaSeconds);
+    }
+    surface.draw();
+    return isMoving;
+  };
+}
+
+function allowsBond({ options: { bondTo } }: Member, other: Member): boolean {
+  const partners = typeof bondTo === "function" ? bondTo() : bondTo;
+  return !partners || partners.includes(other.element);
+}
+
+/** 要素の配置を読み取る．今の移動量を差し引き，動かす前の中心を求める． */
+function measureMember(member: Member, originX: number, originY: number): void {
+  const { element } = member;
+  const { left, top, width, height } = element.getBoundingClientRect();
+  const { transform, borderTopLeftRadius } = getComputedStyle(element);
+  const applied = new DOMMatrix(transform);
+  // 拡大と回転は中心を動かさないため，中心の位置から移動量だけを引けばよい．
+  member.homeX = left + width / 2 - applied.e - originX;
+  member.homeY = top + height / 2 - applied.f - originY;
+  member.halfWidth = element.offsetWidth / 2;
+  member.halfHeight = element.offsetHeight / 2;
+  const radius = parseFloat(borderTopLeftRadius);
+  member.radius =
+    member.options.radius ??
+    (borderTopLeftRadius.includes("%")
+      ? (radius / PERCENT) * Math.min(element.offsetWidth, element.offsetHeight)
+      : radius);
+}
+
+/** 要素の今の動きを図形に写す． */
+function updateShape({ motion, shape, homeX, homeY, halfWidth, halfHeight, radius }: Member): void {
+  const opacity = Math.min(Math.max(motion.get("opacity"), 0), 1);
+  // 見えない要素の液体は描かず，ほかの図形の輪郭にも影響させない．
+  const scale = opacity > 0 ? Math.max(motion.get("scale"), 0) : 0;
+  shape.centerX = homeX + motion.get("x");
+  shape.centerY = homeY + motion.get("y");
+  shape.halfWidth = halfWidth * scale;
+  shape.halfHeight = halfHeight * scale;
+  shape.radius = radius * scale;
+  shape.blend = opacity;
+}
+
+/** container の背面に液体を描けるようにする． */
+export function createFluid(container: HTMLElement, options: FluidOptions = {}): Fluid {
+  const fluid = new Fluid(options);
+  fluid.attach(container);
+  return fluid;
+}
