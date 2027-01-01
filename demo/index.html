@@ -73,6 +73,106 @@
         .card { left: 16px; width: min(240px, calc(100% - 104px)); }
         .ball { left: auto; right: 16px; }
       }
+      .showcase {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 20px;
+        padding: 24px;
+        background: #eef2f4;
+        border-top: 1px solid #c9d1d6;
+      }
+      .tile {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 18px;
+        border-radius: 18px;
+        background: #ffffff;
+        border: 1px solid #d5dce0;
+      }
+      .tile h2 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--ink);
+      }
+      .tile small { color: var(--muted); font-size: 12px; }
+      .flow-bar {
+        position: relative;
+        display: flex;
+        gap: 6px;
+        padding: 6px;
+        border-radius: 999px;
+        background: #e4e9ec;
+      }
+      .flow-tab {
+        flex: 1;
+        border: 0;
+        background: none;
+        padding: 9px 10px;
+        border-radius: 999px;
+        font: inherit;
+        font-size: 13px;
+        color: var(--ink);
+        cursor: pointer;
+        transition: color 0.2s ease;
+      }
+      .flow-tab[aria-selected="true"] { color: var(--on-ink); }
+      .ripple-row { display: flex; flex-wrap: wrap; gap: 10px; }
+      .ripple-btn {
+        position: relative;
+        overflow: hidden;
+        border: 1px solid #c9d1d6;
+        border-radius: 14px;
+        padding: 12px 16px;
+        background: #f6f8f9;
+        color: var(--ink);
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .veil-card {
+        position: relative;
+        overflow: hidden;
+        height: 112px;
+        border-radius: 14px;
+        border: 1px solid #c9d1d6;
+        background: #f6f8f9;
+        display: grid;
+        place-items: center;
+        font-size: 12px;
+        color: var(--muted);
+        touch-action: none;
+        cursor: ns-resize;
+      }
+      .veil-actions { display: flex; gap: 8px; }
+      .veil-actions button {
+        border: 1px solid #c9d1d6;
+        border-radius: 10px;
+        background: #ffffff;
+        color: var(--ink);
+        padding: 6px 12px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .tide-bar {
+        position: relative;
+        overflow: hidden;
+        height: 54px;
+        border-radius: 14px;
+        display: flex;
+      }
+      .tide-bar button {
+        flex: 1;
+        border: 0;
+        background: none;
+        color: #fff;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
     </style>
   </head>
   <body>
@@ -107,6 +207,44 @@
       <span>1フレームの処理 <output id="cost">-</output></span>
       <span>描画ループ <output id="loop">停止</output></span>
     </footer>
+    <section class="showcase" aria-label="UI パターン見本">
+      <div class="tile">
+        <h2>Flow（タブ・選択インジケータ）</h2>
+        <small>選択した項目へ液体が伸びて追従します．</small>
+        <div class="flow-bar" id="flowBar" role="tablist">
+          <button class="flow-tab" type="button" role="tab" aria-selected="true">すべて</button>
+          <button class="flow-tab" type="button" role="tab" aria-selected="false">写真</button>
+          <button class="flow-tab" type="button" role="tab" aria-selected="false">文章</button>
+          <button class="flow-tab" type="button" role="tab" aria-selected="false">録音</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Ripple（墨滴・波紋・塗り）</h2>
+        <small>押した場所から有機的な波紋が広がります．</small>
+        <div class="ripple-row">
+          <button class="ripple-btn" id="rippleInk" type="button">墨滴 (ink)</button>
+          <button class="ripple-btn" id="rippleRing" type="button">輪 (ring)</button>
+          <button class="ripple-btn" id="rippleFill" type="button">長押し (fill)</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Veil（弾性液体エッジ・幕）</h2>
+        <small>上辺から下へ引いて離すと波打ちながら戻ります．</small>
+        <div class="veil-card" id="veilCard">下へドラッグして引く</div>
+        <div class="veil-actions">
+          <button id="veilOpen" type="button">開く</button>
+          <button id="veilClose" type="button">閉じる</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Tide（競り合う潮目）</h2>
+        <small>左右を押すと票が入り，面積を保ったまま波打ちます．</small>
+        <div class="tide-bar" id="tideBar">
+          <button id="tideLeft" type="button">赤 +1</button>
+          <button id="tideRight" type="button">青 +1</button>
+        </div>
+      </div>
+    </section>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

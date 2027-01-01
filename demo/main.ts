@@ -8,6 +8,10 @@ import {
   type SpringConfig,
 } from "../src/core/index.js";
 import { createFluid } from "../src/fluid/index.js";
+import { createFlow } from "../src/flow/index.js";
+import { createRipple } from "../src/ripple/index.js";
+import { createTide } from "../src/tide/index.js";
+import { createVeil } from "../src/veil/index.js";
 
 const DROP_SPRING: SpringConfig = { response: 0.5, dampingRatio: 0.7 };
 const MENU_SPRING: SpringConfig = { response: 0.46, dampingRatio: 0.68 };
@@ -163,3 +167,68 @@ cellSizeInput.addEventListener("input", () => {
   getElement("cellSizeValue").textContent = `${cellSizeInput.value}px`;
 });
 new ResizeObserver(readLayout).observe(stage);
+
+// Flow：選択タブ間を流れる液体インジケータ
+const flowBar = getElement("flowBar");
+const flowTabs = [...flowBar.querySelectorAll<HTMLButtonElement>(".flow-tab")];
+const flow = createFlow(flowBar, { fill: "#14181c", viscosity: 0.68 });
+if (flowTabs[0]) {
+  flow.select(flowTabs[0], { immediate: true });
+}
+for (const tab of flowTabs) {
+  tab.addEventListener("click", () => {
+    for (const other of flowTabs) {
+      other.setAttribute("aria-selected", String(other === tab));
+    }
+    flow.select(tab);
+  });
+}
+
+// Ripple：ink / ring / fill の3スタイル
+createRipple(getElement("rippleInk"), { style: "ink", fill: "rgba(20, 24, 28, 0.2)" });
+createRipple(getElement("rippleRing"), { style: "ring", fill: "#1f4b73", lineWidth: 3 });
+createRipple(getElement("rippleFill"), { style: "fill", fill: "rgba(199, 62, 43, 0.26)" });
+
+// Veil：上辺から引いて離す弾性液体幕
+const veilCard = getElement("veilCard");
+const veil = createVeil(veilCard, { edge: "top", fill: "rgba(20, 24, 28, 0.85)", tension: 0.55 });
+let veilStartY: number | undefined;
+veilCard.addEventListener("pointerdown", (event) => {
+  veilStartY = event.clientY;
+  veilCard.setPointerCapture(event.pointerId);
+});
+veilCard.addEventListener("pointermove", (event) => {
+  if (veilStartY === undefined) {
+    return;
+  }
+  const rect = veilCard.getBoundingClientRect();
+  const place = (event.clientX - rect.left) / Math.max(rect.width, 1);
+  veil.pull(Math.max(event.clientY - veilStartY, 0), Math.min(Math.max(place, 0), 1));
+});
+const releaseVeil = (): void => {
+  if (veilStartY !== undefined) {
+    veilStartY = undefined;
+    veil.release();
+  }
+};
+veilCard.addEventListener("pointerup", releaseVeil);
+veilCard.addEventListener("pointercancel", releaseVeil);
+getElement("veilOpen").addEventListener("click", () => veil.open());
+getElement("veilClose").addEventListener("click", () => veil.close());
+
+// Tide：2勢力の投票バー
+const tideCounts = [5, 5];
+const tide = createTide(getElement("tideBar"), {
+  colors: ["#c73e2b", "#1f4b73"],
+  values: tideCounts,
+});
+getElement("tideLeft").addEventListener("click", () => {
+  tideCounts[0]!++;
+  tide.to(tideCounts);
+  tide.push(0);
+});
+getElement("tideRight").addEventListener("click", () => {
+  tideCounts[1]!++;
+  tide.to(tideCounts);
+  tide.push(1);
+});
