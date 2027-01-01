@@ -9,50 +9,65 @@ export interface SpringValueOptions extends Partial<SpringConfig> {
   restSpeed?: number;
 }
 
+function assertFinite(value: number, label: string): void {
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`${label} には有限の数値を指定してください（受け取った値: ${value}）`);
+  }
+}
+
 /** ばねで動く1つの数値．目標を途中で変えても速度を引き継ぐ． */
 export class SpringValue {
   current: number;
   velocity = 0;
   target: number;
-  private spring: Spring;
-  private readonly restDistance: number;
-  private readonly restSpeed: number;
+  #spring: Spring;
+  readonly #restDistance: number;
+  readonly #restSpeed: number;
 
   constructor(initial: number, options: SpringValueOptions = {}) {
+    assertFinite(initial, "初期値");
     this.current = initial;
     this.target = initial;
-    this.spring = toSpring(options);
-    this.restDistance = options.restDistance ?? DEFAULT_REST_DISTANCE;
-    this.restSpeed = options.restSpeed ?? DEFAULT_REST_SPEED;
+    this.#spring = toSpring(options);
+    this.#restDistance = options.restDistance ?? DEFAULT_REST_DISTANCE;
+    this.#restSpeed = options.restSpeed ?? DEFAULT_REST_SPEED;
   }
 
   /** ばねの硬さと弾みを変える．位置と速度は変わらず，省いた項目は今の値のまま残る． */
   setSpring(config: Partial<SpringConfig>): void {
-    this.spring = toSpring(config, this.spring);
+    this.#spring = toSpring(config, this.#spring);
   }
 
   /** 動きを伴わずに値を置き換える． */
   jumpTo(value: number): void {
+    assertFinite(value, "値");
     this.current = value;
     this.target = value;
     this.velocity = 0;
   }
 
   isAtRest(): boolean {
+    if (
+      !Number.isFinite(this.current) ||
+      !Number.isFinite(this.target) ||
+      !Number.isFinite(this.velocity)
+    ) {
+      return true;
+    }
     return (
-      Math.abs(this.current - this.target) < this.restDistance &&
-      Math.abs(this.velocity) < this.restSpeed
+      Math.abs(this.current - this.target) < this.#restDistance &&
+      Math.abs(this.velocity) < this.#restSpeed
     );
   }
 
   /** deltaSeconds だけ進める．まだ動いている場合は true を返す． */
   step(deltaSeconds: number): boolean {
     if (this.isAtRest()) {
-      this.current = this.target;
+      this.current = Number.isFinite(this.target) ? this.target : 0;
       this.velocity = 0;
       return false;
     }
-    const k = this.spring.prepare(deltaSeconds);
+    const k = this.#spring.prepare(deltaSeconds);
     const offset = this.current - this.target;
     const velocity = this.velocity;
     this.current = this.target + k.offsetFromOffset * offset + k.offsetFromVelocity * velocity;

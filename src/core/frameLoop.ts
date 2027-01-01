@@ -18,6 +18,39 @@ const updateTasks = new Set<FrameTask>();
 const renderTasks = new Set<FrameTask>();
 let frameId = 0;
 let lastTimestamp = 0;
+let isVisibilityListenerBound = false;
+
+function readNow(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
+/** 処理中の例外を，reportError がない環境でもループを止めずに報告する． */
+export function reportTaskError(error: unknown): void {
+  if (typeof reportError === "function") {
+    reportError(error);
+    return;
+  }
+  console.error(error);
+}
+
+function handleVisibilityChange(): void {
+  if (typeof document !== "undefined" && document.visibilityState === "visible") {
+    lastTimestamp = readNow();
+  }
+}
+
+function bindVisibilityListener(): void {
+  if (
+    !isVisibilityListenerBound &&
+    typeof document !== "undefined" &&
+    typeof document.addEventListener === "function"
+  ) {
+    isVisibilityListenerBound = true;
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
+}
 
 function runTasks(tasks: Set<FrameTask>, deltaSeconds: number): void {
   for (const task of tasks) {
@@ -25,7 +58,7 @@ function runTasks(tasks: Set<FrameTask>, deltaSeconds: number): void {
     try {
       isMoving = task(deltaSeconds);
     } catch (error) {
-      reportError(error);
+      reportTaskError(error);
     }
     if (!isMoving) {
       tasks.delete(task);
@@ -51,11 +84,15 @@ function stopLoopIfEmpty(): void {
   }
 }
 
-/** 処理をループに加える．既に加わっている場合は何もしない． */
+/** 処理をループに加える．既に加わっている場合や，描画フレームのない環境では何もしない． */
 export function startTask(task: FrameTask, phase: FramePhase = "update"): void {
+  if (typeof requestAnimationFrame !== "function") {
+    return;
+  }
+  bindVisibilityListener();
   (phase === "update" ? updateTasks : renderTasks).add(task);
   if (frameId === 0) {
-    lastTimestamp = performance.now();
+    lastTimestamp = readNow();
     frameId = requestAnimationFrame(runFrame);
   }
 }

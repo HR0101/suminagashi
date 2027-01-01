@@ -22,6 +22,8 @@ export const DEFAULT_SPRING: Readonly<SpringConfig> = {
 };
 
 const MIN_RESPONSE_SECONDS = 0.001;
+const CRITICAL_ZETA_EPSILON = 1e-6;
+const LARGE_ZETA_THRESHOLD = 1e150;
 
 export function createStepCoefficients(): StepCoefficients {
   return {
@@ -59,8 +61,8 @@ export function computeStepCoefficients(
   // cosTerm と sinTerm は，減衰の種類ごとに異なる基本解の値を表す．
   let cosTerm: number;
   let sinTerm: number;
-  if (zeta === 1) {
-    // sin(wt) / w は w が0に近づくと t になる．0で割るのは減衰比がちょうど1のときだけ．
+  if (Math.abs(zeta - 1) < CRITICAL_ZETA_EPSILON) {
+    // sin(wt) / w は w が0に近づくと t になる．臨界減衰付近の桁落ちを避ける．
     const decay = Math.exp(-decayRate * deltaSeconds);
     cosTerm = decay;
     sinTerm = decay * deltaSeconds;
@@ -71,8 +73,13 @@ export function computeStepCoefficients(
     sinTerm = (decay * Math.sin(dampedOmega * deltaSeconds)) / dampedOmega;
   } else {
     // cosh と減衰を別々に求めると，硬いばねで無限大と0の積になる．指数をまとめて避ける．
-    const dampedOmega = omega * Math.sqrt(zeta * zeta - 1);
-    const slowDecay = Math.exp((dampedOmega - decayRate) * deltaSeconds);
+    const dampedOmega =
+      zeta > LARGE_ZETA_THRESHOLD
+        ? omega * zeta
+        : omega * Math.sqrt((zeta - 1) * (zeta + 1));
+    // dampedOmega - decayRate の桁落ちを，有理化した式で防ぐ．
+    const slowRate = -(omega * omega) / (decayRate + dampedOmega);
+    const slowDecay = Math.exp(slowRate * deltaSeconds);
     const difference = -Math.expm1(-2 * dampedOmega * deltaSeconds);
     cosTerm = slowDecay * (1 - difference / 2);
     sinTerm = (slowDecay * difference) / (2 * dampedOmega);
@@ -88,8 +95,8 @@ export function computeStepCoefficients(
 export class Spring implements SpringConfig {
   readonly response: number;
   readonly dampingRatio: number;
-  private readonly coefficients = createStepCoefficients();
-  private preparedSeconds = 0;
+  readonly #coefficients = createStepCoefficients();
+  #preparedSeconds = 0;
 
   constructor(config: Partial<SpringConfig> = {}) {
     this.response = config.response ?? DEFAULT_SPRING.response;
@@ -99,11 +106,11 @@ export class Spring implements SpringConfig {
 
   /** deltaSeconds だけ進める係数を返す．返した値は次の呼び出しまで有効． */
   prepare(deltaSeconds: number): Readonly<StepCoefficients> {
-    if (deltaSeconds !== this.preparedSeconds) {
-      computeStepCoefficients(this, deltaSeconds, this.coefficients);
-      this.preparedSeconds = deltaSeconds;
+    if (deltaSeconds !== this.#preparedSeconds) {
+      computeStepCoefficients(this, deltaSeconds, this.#coefficients);
+      this.#preparedSeconds = deltaSeconds;
     }
-    return this.coefficients;
+    return this.#coefficients;
   }
 }
 
