@@ -5,6 +5,9 @@ import { Bond, type BondSettings } from "./bond.js";
 import { traceContour, type ContourBounds } from "./contour.js";
 import { createStrand, type FluidScene, type FluidShape } from "./field.js";
 
+export type FluidCanvas = HTMLCanvasElement | OffscreenCanvas;
+export type FluidContext2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
 export interface FluidOptions {
   /** 図形どうしの間隔がこの値（px）を下回ると，液体としてつながる．既定は24． */
   mergeDistance?: number | undefined;
@@ -21,7 +24,7 @@ export interface FluidOptions {
   /** 描画解像度の最大画素倍率．既定は2． */
   maxPixelRatio?: number | undefined;
   /** 輪郭パス構築後のカスタム描画フック．指定時は既定の fill の代わりに呼ばれる． */
-  renderPath?: ((context: CanvasRenderingContext2D, trace: () => void) => void) | undefined;
+  renderPath?: ((context: FluidContext2D, trace: () => void) => void) | undefined;
   /** 2つの図形が新しく糸でつながったときに呼ばれる． */
   onMerge?: ((shapeA: FluidShape, shapeB: FluidShape) => void) | undefined;
   /** 2つの図形を結んでいた糸が切れたときに呼ばれる． */
@@ -59,12 +62,12 @@ function hasDrawableBounds(bounds: ContourBounds): boolean {
 }
 
 export class FluidSurface {
-  readonly #canvas: HTMLCanvasElement;
-  readonly #context: CanvasRenderingContext2D;
+  readonly #canvas: FluidCanvas;
+  readonly #context: FluidContext2D;
   #cellSize = DEFAULT_CELL_SIZE;
   #fill: string | CanvasGradient | CanvasPattern = DEFAULT_FILL;
   #maxPixelRatio = MAX_PIXEL_RATIO;
-  #renderPath: ((context: CanvasRenderingContext2D, trace: () => void) => void) | undefined;
+  #renderPath: ((context: FluidContext2D, trace: () => void) => void) | undefined;
   #onMerge: ((shapeA: FluidShape, shapeB: FluidShape) => void) | undefined;
   #onTear: ((shapeA: FluidShape, shapeB: FluidShape) => void) | undefined;
   #respectsReducedMotion = true;
@@ -78,8 +81,8 @@ export class FluidSurface {
   /** 直前に描いたクラスタ領域．次に描く前に，ここだけを消す． */
   #drawnRegions: ContourBounds[] = [];
 
-  constructor(canvas: HTMLCanvasElement, options: FluidOptions = {}) {
-    const context = canvas.getContext("2d");
+  constructor(canvas: FluidCanvas, options: FluidOptions = {}) {
+    const context = canvas.getContext("2d") as FluidContext2D | null;
     if (!context) {
       throw new Error("Canvas 2D を利用できないため，液体を描けません");
     }
@@ -133,13 +136,15 @@ export class FluidSurface {
     return this.#scene.shapes.includes(shape);
   }
 
-  /** 図形を加え，partners の図形と糸で結ばれるようにする． */
-  addShape(shape: FluidShape, partners: readonly FluidShape[] = this.#scene.shapes): void {
+  /** 図形を加え，partners（省略時は同じ group の図形）と糸で結ばれるようにする． */
+  addShape(shape: FluidShape, partners?: readonly FluidShape[]): void {
     if (this.#isDisposed || this.#scene.shapes.includes(shape)) {
       return;
     }
+    const candidates =
+      partners ?? this.#scene.shapes.filter((other) => other.group === shape.group);
     const addedPartners = new Set<FluidShape>();
-    for (const partner of partners) {
+    for (const partner of candidates) {
       if (
         partner === shape ||
         addedPartners.has(partner) ||

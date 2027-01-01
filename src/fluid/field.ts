@@ -10,6 +10,8 @@ export interface FluidShape {
   radius: number;
   /** ほかの図形との混ざりやすさ．0なら混ざらず，1なら最大限に混ざる． */
   blend: number;
+  /** 同じグループ同士を自動結合するための識別子．未指定時は未指定同士が結合される． */
+  group?: string | number | undefined;
 }
 
 /** 本体から伸びる液体の糸．両端の太さが違う丸い棒で表す． */

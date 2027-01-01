@@ -229,3 +229,25 @@ test("疎配置クラスタ分割・カスタム renderPath・maxPixelRatio・Ca
   surface.draw();
   assert.equal(state.fillStyle, fakeGradient as unknown as string);
 });
+
+test("OffscreenCanvas 互換オブジェクト・group 分離・動的 cellSize 変更が動作する", () => {
+  const { canvas, state } = createMockCanvas();
+  const surface = new FluidSurface(canvas as unknown as OffscreenCanvas, {
+    mergeDistance: 30,
+    cellSize: 8,
+    respectReducedMotion: false,
+  });
+  const groupA: FluidShape = { ...shapeAt(100, 100), group: "a" };
+  const groupB: FluidShape = { ...shapeAt(165, 100), group: "b" };
+  const groupA2: FluidShape = { ...shapeAt(165, 100), group: "a" };
+  surface.resize(400, 300, 1);
+  surface.addShape(groupA);
+  surface.addShape(groupB);
+  surface.addShape(groupA2);
+  surface.settle();
+  assert.equal(surface.isBonded(groupA, groupB), false);
+  assert.equal(surface.isBonded(groupA, groupA2), true);
+  surface.configure({ cellSize: 4 });
+  surface.draw();
+  assert.equal(state.fillCount, 1);
+});
