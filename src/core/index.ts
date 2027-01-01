@@ -14,7 +14,12 @@ export type {
   MoveOptions,
 } from "./motion.js";
 export { onReducedMotionChange, prefersReducedMotion } from "./motionPreference.js";
-export { DEFAULT_SPRING } from "./springSolver.js";
-export type { SpringConfig } from "./springSolver.js";
+export {
+  DEFAULT_SPRING,
+  fromPhysicalSpring,
+  SPRING_PRESETS,
+  toPhysicalSpring,
+} from "./springSolver.js";
+export type { PhysicalSpringConfig, SpringConfig } from "./springSolver.js";
 export { SpringValue } from "./springValue.js";
 export type { SpringValueOptions } from "./springValue.js";

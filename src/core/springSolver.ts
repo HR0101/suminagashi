@@ -16,9 +16,29 @@ export interface StepCoefficients {
   velocityFromVelocity: number;
 }
 
+/** 一般的な物理ばね設定（stiffness / damping / mass）． */
+export interface PhysicalSpringConfig {
+  stiffness: number;
+  damping: number;
+  /** 質量．省いた場合は 1． */
+  mass?: number | undefined;
+}
+
 export const DEFAULT_SPRING: Readonly<SpringConfig> = {
   response: 0.4,
   dampingRatio: 0.82,
+};
+
+/** 用途別のばねプリセット． */
+export const SPRING_PRESETS: Readonly<
+  Record<"default" | "snappy" | "gentle" | "bouncy" | "stiff" | "smooth", Readonly<SpringConfig>>
+> = {
+  default: DEFAULT_SPRING,
+  snappy: { response: 0.25, dampingRatio: 0.85 },
+  gentle: { response: 0.55, dampingRatio: 0.9 },
+  bouncy: { response: 0.42, dampingRatio: 0.55 },
+  stiff: { response: 0.18, dampingRatio: 0.95 },
+  smooth: { response: 0.45, dampingRatio: 1 },
 };
 
 const MIN_RESPONSE_SECONDS = 0.001;
@@ -112,6 +132,49 @@ export class Spring implements SpringConfig {
     }
     return this.#coefficients;
   }
+}
+
+function assertPositiveFinite(value: number, label: string): void {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${label} は0より大きい値で指定してください（受け取った値: ${value}）`);
+  }
+}
+
+/**
+ * stiffness / damping / mass から response / dampingRatio へ変換する．
+ * @param config 物理ばねパラメータ．
+ * @returns suminagashi で利用できる SpringConfig．
+ */
+export function fromPhysicalSpring(config: PhysicalSpringConfig): SpringConfig {
+  const mass = config.mass ?? 1;
+  assertPositiveFinite(config.stiffness, "stiffness");
+  assertPositiveFinite(config.damping, "damping");
+  assertPositiveFinite(mass, "mass");
+  const omega = Math.sqrt(config.stiffness / mass);
+  return {
+    response: (2 * Math.PI) / omega,
+    dampingRatio: config.damping / (2 * Math.sqrt(config.stiffness * mass)),
+  };
+}
+
+/**
+ * response / dampingRatio から stiffness / damping / mass へ変換する．
+ * @param config suminagashi のばね設定．
+ * @param mass 質量（既定は 1）．
+ * @returns 物理ばねパラメータ．
+ */
+export function toPhysicalSpring(
+  config: SpringConfig,
+  mass = 1,
+): Required<PhysicalSpringConfig> {
+  assertSpringConfig(config);
+  assertPositiveFinite(mass, "mass");
+  const omega = (2 * Math.PI) / config.response;
+  return {
+    stiffness: mass * omega * omega,
+    damping: 2 * config.dampingRatio * omega * mass,
+    mass,
+  };
 }
 
 /** 設定だけが渡された場合に，計算用のばねへ変換する．省いた項目は base の値を使う． */

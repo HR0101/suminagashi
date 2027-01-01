@@ -3,6 +3,9 @@ import { test } from "node:test";
 import {
   computeStepCoefficients,
   createStepCoefficients,
+  fromPhysicalSpring,
+  SPRING_PRESETS,
+  toPhysicalSpring,
   type SpringConfig,
 } from "../src/core/springSolver.js";
 import { SpringValue } from "../src/core/springValue.js";
@@ -167,4 +170,22 @@ test("SpringValue は非有限の初期値・jumpTo を拒否する", () => {
   assert.throws(() => new SpringValue(Infinity), RangeError);
   const value = new SpringValue(0);
   assert.throws(() => value.jumpTo(Number.NaN), RangeError);
+});
+
+test("SPRING_PRESETS と物理ばね変換ヘルパーが正確に往復できる", () => {
+  for (const preset of Object.values(SPRING_PRESETS)) {
+    const value = new SpringValue(0, preset);
+    value.target = 100;
+    assert.equal(value.step(1 / 60), true);
+    assert.ok(Number.isFinite(value.current));
+  }
+  const source: SpringConfig = { response: 0.35, dampingRatio: 0.75 };
+  const physical = toPhysicalSpring(source, 2);
+  const roundTrip = fromPhysicalSpring(physical);
+  assertClose(roundTrip.response, source.response, 1e-9, "response");
+  assertClose(roundTrip.dampingRatio, source.dampingRatio, 1e-9, "dampingRatio");
+
+  assert.throws(() => fromPhysicalSpring({ stiffness: 0, damping: 10 }), RangeError);
+  assert.throws(() => fromPhysicalSpring({ stiffness: 100, damping: -1 }), RangeError);
+  assert.throws(() => toPhysicalSpring(source, Number.NaN), RangeError);
 });
