@@ -113,3 +113,20 @@ test("混ざりやすさが0の図形とは糸を結ばない", () => {
   runUntilRest(bond);
   assert.equal(isVisible(bond), false);
 });
+
+test("縦配置・斜め配置・重なり状態でも破綻しない", () => {
+  const a: FluidShape = { centerX: 100, centerY: 100, halfWidth: 40, halfHeight: 40, radius: 40, blend: 1 };
+  const b: FluidShape = { centerX: 100, centerY: 196, halfWidth: 40, halfHeight: 40, radius: 40, blend: 1 };
+  const vertical = new Bond(a, b);
+  vertical.settle(SETTINGS);
+  const s1 = createStrand();
+  const s2 = createStrand();
+  assert.equal(vertical.writeStrands(SETTINGS, s1, s2), true);
+  assert.ok(Math.abs(s1.endX - 100) < 1e-9);
+  assert.ok(Math.abs(s1.endY - 148) < 1e-9);
+
+  // 完全に重なった状態では糸を出さない．
+  b.centerY = 100;
+  vertical.settle(SETTINGS);
+  assert.equal(vertical.writeStrands(SETTINGS, s1, s2), false);
+});

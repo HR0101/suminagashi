@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { animate } from "../src/core/motion.js";
+import { onReducedMotionChange } from "../src/core/motionPreference.js";
 import {
   advanceFrame,
   countPendingFrames,
   createElement,
   reducedMotion,
+  reportedErrors,
   runUntilIdle,
 } from "./fakeBrowser.js";
 
@@ -184,4 +186,100 @@ test("ばねの一部だけを指定すると，残りは要素の設定を引�
   full.to({ x: 0 });
   advanceFrame();
   assert.equal(partial.get("x"), full.get("x"));
+});
+
+test("onUpdate が例外を投げても Motion は固着せず settled() が解決する", async () => {
+  reportedErrors.length = 0;
+  const { fake, element } = createElement();
+  const motion = animate(element);
+  let settledValue: boolean | undefined;
+  motion.onUpdate(() => {
+    throw new Error("listener failure");
+  });
+  motion.to({ x: 50 });
+  const waiting = motion.settled().then((value) => {
+    settledValue = value;
+  });
+  runUntilIdle();
+  await waiting;
+  assert.equal(settledValue, true);
+  assert.equal(fake.style["willChange"], "");
+  assert.ok(reportedErrors.length > 0);
+});
+
+test("set で値が変わらない静止中は onUpdate を不要に呼ばない", () => {
+  const { element } = createElement();
+  const motion = animate(element);
+  let calls = 0;
+  motion.onUpdate(() => {
+    calls++;
+  });
+  motion.set({ x: 10 });
+  runUntilIdle();
+  assert.equal(calls, 1);
+  motion.set({ x: 10 });
+  assert.equal(countPendingFrames(), 0);
+  runUntilIdle();
+  assert.equal(calls, 1);
+});
+
+test("stop() で即座に静止し settled() が解決する", async () => {
+  const { fake, element } = createElement();
+  const motion = animate(element);
+  motion.to({ x: 200 });
+  const waiting = motion.settled();
+  advanceFrame();
+  motion.stop();
+  assert.equal(countPendingFrames(), 0);
+  assert.equal(fake.style["willChange"], "");
+  assert.equal(await waiting, true);
+});
+
+test("opacity の空文字や非数値でも NaN にならず，reduced-motion の動的変更に反応する", () => {
+  const originalGetComputedStyle = globalThis.getComputedStyle;
+  let styleReads = 0;
+  try {
+    globalThis.getComputedStyle = (() => {
+      styleReads++;
+      return { opacity: "" };
+    }) as unknown as typeof getComputedStyle;
+    const { element } = createElement();
+    const motion = animate(element);
+    motion.to({ opacity: 0.2 });
+    assert.equal(motion.get("opacity"), 1);
+    motion.dispose();
+    const readsAtDispose = styleReads;
+    motion.to({ opacity: 0.5 });
+    motion.set({ opacity: 0.1 });
+    assert.equal(styleReads, readsAtDispose);
+
+    globalThis.getComputedStyle = (() => ({ opacity: "invalid" })) as unknown as typeof getComputedStyle;
+    const second = animate(createElement().element);
+    second.to({ opacity: 0.3 });
+    assert.equal(second.get("opacity"), 1);
+    second.dispose();
+  } finally {
+    globalThis.getComputedStyle = originalGetComputedStyle;
+  }
+
+  let notified: boolean | undefined;
+  const unsubscribe = onReducedMotionChange((value) => {
+    notified = value;
+  });
+  unsubscribe();
+  assert.equal(notified, undefined);
+});
+
+test("transform のみ・opacity のみで willChange を最適化する", () => {
+  const { fake: transformFake, element: transformEl } = createElement();
+  const m1 = animate(transformEl);
+  m1.to({ x: 100 });
+  assert.equal(transformFake.style["willChange"], "transform");
+  m1.dispose();
+
+  const { fake: opacityFake, element: opacityEl } = createElement();
+  const m2 = animate(opacityEl);
+  m2.to({ opacity: 0 });
+  assert.equal(opacityFake.style["willChange"], "opacity");
+  m2.dispose();
 });

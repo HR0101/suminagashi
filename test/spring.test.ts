@@ -146,3 +146,25 @@ test("臨界減衰のばねで，指数的に減速する滑りを正確に表�
     assertClose(value.velocity, startVelocity * decay, 1e-6, "速度");
   }
 });
+
+test("臨界減衰付近や巨大 zeta でも有限値で安定する", () => {
+  for (const config of [
+    { response: 0.4, dampingRatio: 0.9999999 },
+    { response: 0.4, dampingRatio: 1.0000001 },
+    { response: 0.4, dampingRatio: 1e160 },
+  ]) {
+    const value = new SpringValue(100, config);
+    value.target = 0;
+    for (let frame = 0; frame < 10; frame++) {
+      value.step(1 / 60);
+      assert.ok(Number.isFinite(value.current) && Number.isFinite(value.velocity));
+    }
+  }
+});
+
+test("SpringValue は非有限の初期値・jumpTo を拒否する", () => {
+  assert.throws(() => new SpringValue(Number.NaN), RangeError);
+  assert.throws(() => new SpringValue(Infinity), RangeError);
+  const value = new SpringValue(0);
+  assert.throws(() => value.jumpTo(Number.NaN), RangeError);
+});

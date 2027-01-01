@@ -91,3 +91,47 @@ test("更新の途中で登録した描画も，同じフレームで行う", ()
   assert.equal(renderCount, 1);
   assert.equal(isLoopRunning(), false);
 });
+
+test("reportError がない環境でも console.error へフォールバックしループを続ける", () => {
+  const savedReportError = globalThis.reportError;
+  const savedConsoleError = console.error;
+  const captured: unknown[] = [];
+  let healthyRan = false;
+  try {
+    Object.defineProperty(globalThis, "reportError", { value: undefined, configurable: true });
+    console.error = (error: unknown) => captured.push(error);
+    startTask(() => {
+      throw new Error("no reportError");
+    });
+    startTask(() => {
+      healthyRan = true;
+      return false;
+    });
+    advanceFrame(16);
+    assert.equal(healthyRan, true);
+    assert.equal(captured.length, 1);
+  } finally {
+    Object.defineProperty(globalThis, "reportError", {
+      value: savedReportError,
+      configurable: true,
+    });
+    console.error = savedConsoleError;
+  }
+});
+
+test("requestAnimationFrame がない SSR 環境で startTask を呼んでも例外にならない", () => {
+  const savedRaf = globalThis.requestAnimationFrame;
+  try {
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      value: undefined,
+      configurable: true,
+    });
+    assert.doesNotThrow(() => startTask(() => true));
+    assert.equal(isLoopRunning(), false);
+  } finally {
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      value: savedRaf,
+      configurable: true,
+    });
+  }
+});
