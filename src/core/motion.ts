@@ -1,6 +1,6 @@
 // 要素の位置，拡大率，回転，不透明度を，ばねでまとめて動かす．
 
-import { startTask, stopTask, type FrameTask } from "./frameLoop.js";
+import { reportTaskError, startTask, stopTask, type FrameTask } from "./frameLoop.js";
 import { prefersReducedMotion } from "./motionPreference.js";
 import { toSpring, type Spring, type SpringConfig } from "./springSolver.js";
 import { SpringValue } from "./springValue.js";
@@ -83,7 +83,7 @@ export class Motion {
   #isHeld = false;
   #isMoving = false;
   #hasWoken = false;
-  #isPromoted = false;
+  #promotedWillChange = "";
   #isDisposed = false;
 
   constructor(
@@ -106,10 +106,14 @@ export class Motion {
 
   /** 目標へ動かす．動作中に呼ぶと，今の位置と速度から新しい目標へ向かう． */
   to(values: MotionValues, options: MoveOptions = {}): void {
+    if (this.#isDisposed) {
+      return;
+    }
     assertValues(values, "目標");
     assertValues(options.velocity ?? {}, "速度");
     const spring = options.spring ? toSpring(options.spring, this.#spring) : this.#spring;
     const isReduced = this.isReduced();
+    let hasMotionTarget = false;
     this.#forEachValue(values, (name, target) => {
       const channel = this.#getChannel(name);
       if (isReduced && name !== "opacity") {
@@ -122,16 +126,40 @@ export class Motion {
       }
       channel.setSpring(spring);
       channel.target = target;
+      hasMotionTarget = true;
     });
-    this.#promote();
+    if (hasMotionTarget) {
+      this.#promote();
+    }
     this.#wake();
   }
 
   /** 動きを伴わずに値を変える．画面への反映は次の描画でまとめて行う． */
   set(values: MotionValues): void {
+    if (this.#isDisposed) {
+      return;
+    }
     assertValues(values, "値");
-    this.#forEachValue(values, (name, value) => this.#getChannel(name).jumpTo(value));
-    this.#wake();
+    let hasChanged = this.#writtenTransform === "";
+    this.#forEachValue(values, (name, value) => {
+      const existing = this.#channels[name];
+      const channel = existing ?? this.#getChannel(name);
+      const beforeCurrent = channel.current;
+      const beforeTarget = channel.target;
+      const beforeVelocity = channel.velocity;
+      channel.jumpTo(value);
+      if (
+        !existing ||
+        beforeCurrent !== channel.current ||
+        beforeTarget !== channel.target ||
+        beforeVelocity !== 0
+      ) {
+        hasChanged = true;
+      }
+    });
+    if (hasChanged) {
+      this.#wake();
+    }
   }
 
   /**
@@ -142,15 +170,28 @@ export class Motion {
     this.#isHeld = isHeld;
     if (isHeld) {
       this.#promote();
-    } else {
+    } else if (this.#isMoving || this.#hasMovingChannel()) {
       this.#wake();
+    } else {
+      this.#demote();
+      this.#resolveSettled(true);
     }
   }
 
   /** 今の位置で止める． */
   stop(): void {
+    if (this.#isDisposed) {
+      return;
+    }
     for (const channel of this.#activeChannels) {
       channel.jumpTo(channel.current);
+    }
+    if (!this.#isHeld) {
+      this.#write();
+      this.#isMoving = false;
+      stopTask(this.#advance);
+      this.#demote();
+      this.#resolveSettled(true);
     }
   }
 
@@ -217,19 +258,26 @@ export class Motion {
 
   readonly #advance: FrameTask = (deltaSeconds) => {
     let isMoving = false;
-    for (const channel of this.#activeChannels) {
-      isMoving = channel.step(deltaSeconds) || isMoving;
-    }
-    this.#write();
-    this.#hasWoken = false;
-    for (const listener of this.#updateListeners) {
-      listener();
-    }
-    // 通知を受けた側が新しい目標を渡した場合は，静止とみなさず次のフレームも続ける．
-    this.#isMoving = isMoving || this.#hasWoken;
-    if (!this.#isMoving && !this.#isHeld) {
-      this.#demote();
-      this.#resolveSettled(true);
+    try {
+      for (const channel of this.#activeChannels) {
+        isMoving = channel.step(deltaSeconds) || isMoving;
+      }
+      this.#write();
+      this.#hasWoken = false;
+      for (const listener of [...this.#updateListeners]) {
+        try {
+          listener();
+        } catch (error) {
+          reportTaskError(error);
+        }
+      }
+    } finally {
+      // 通知を受けた側が新しい目標を渡した場合は，静止とみなさず次のフレームも続ける．
+      this.#isMoving = !this.#isDisposed && (isMoving || this.#hasWoken);
+      if (!this.#isMoving && !this.#isHeld && !this.#isDisposed) {
+        this.#demote();
+        this.#resolveSettled(true);
+      }
     }
     return this.#isMoving;
   };
@@ -243,17 +291,44 @@ export class Motion {
     startTask(this.#advance);
   }
 
+  #hasMovingChannel(): boolean {
+    return this.#activeChannels.some(
+      (channel) => channel.current !== channel.target || channel.velocity !== 0,
+    );
+  }
+
   /** 動いている間だけ専用の描画レイヤーに載せ，ほかの部分の描き直しを避ける． */
   #promote(): void {
-    if (!this.#isPromoted && !this.#isDisposed) {
-      this.#isPromoted = true;
-      this.element.style.willChange = "transform, opacity";
+    if (this.#isDisposed) {
+      return;
+    }
+    const channels = this.#channels;
+    const isChannelMoving = (channel: SpringValue | undefined): boolean =>
+      channel !== undefined && (channel.current !== channel.target || channel.velocity !== 0);
+    const hasTransform =
+      this.#isHeld ||
+      isChannelMoving(channels.x) ||
+      isChannelMoving(channels.y) ||
+      isChannelMoving(channels.scale) ||
+      isChannelMoving(channels.rotate);
+    const hasOpacity = isChannelMoving(channels.opacity);
+    let nextWillChange = "";
+    if (hasTransform && hasOpacity) {
+      nextWillChange = "transform, opacity";
+    } else if (hasTransform) {
+      nextWillChange = "transform";
+    } else if (hasOpacity) {
+      nextWillChange = "opacity";
+    }
+    if (nextWillChange !== "" && nextWillChange !== this.#promotedWillChange) {
+      this.#promotedWillChange = nextWillChange;
+      this.element.style.willChange = nextWillChange;
     }
   }
 
   #demote(): void {
-    if (this.#isPromoted) {
-      this.#isPromoted = false;
+    if (this.#promotedWillChange !== "") {
+      this.#promotedWillChange = "";
       this.element.style.willChange = this.#originalStyle.willChange;
     }
   }
@@ -292,8 +367,11 @@ export class Motion {
     }
     const settings = CHANNEL_SETTINGS[name];
     // 不透明度はスタイルシートの値から始める．読み取りは最初に使うときの1回だけ．
-    const initial =
-      name === "opacity" ? Number(getComputedStyle(this.element).opacity) : settings.initial;
+    let initial = settings.initial;
+    if (name === "opacity") {
+      const parsed = Number.parseFloat(getComputedStyle(this.element).opacity);
+      initial = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 0), 1) : settings.initial;
+    }
     const channel = new SpringValue(initial, settings);
     this.#channels[name] = channel;
     this.#activeChannels.push(channel);
