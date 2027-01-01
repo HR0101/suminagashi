@@ -22,6 +22,8 @@ export interface DragRelease {
   velocityY: number;
   projectedX: number;
   projectedY: number;
+  /** pointercancel や lostpointercapture 等で操作が打ち切られた場合は true． */
+  canceled: boolean;
 }
 
 export interface DragOptions {
@@ -42,6 +44,8 @@ export interface DragOptions {
   releaseSpring?: Partial<SpringConfig> | undefined;
   onStart?: (() => void) | undefined;
   onEnd?: ((release: Readonly<DragRelease>) => void) | undefined;
+  /** 操作が打ち切られたときに呼ばれる．省いた場合は onEnd が canceled: true で呼ばれる． */
+  onCancel?: ((release: Readonly<DragRelease>) => void) | undefined;
 }
 
 export interface Drag {
@@ -64,6 +68,10 @@ const TOUCH_ACTIONS: Readonly<Record<DragAxis, string>> = { both: "none", x: "pa
 // 文字の入力や選択が必要な要素の上では，ドラッグを始めない．
 const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
 
+function sanitizeNonNegative(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? Math.max(value, 0) : fallback;
+}
+
 /** animate で作った動きに，ドラッグの操作を付ける． */
 export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Drag {
   const { element } = motion;
@@ -81,6 +89,7 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
   let grabX = 0;
   let grabY = 0;
   let interruptedTarget: MotionValues | undefined;
+  let clearClickSuppression: (() => void) | undefined;
   let bounds: Required<DragBounds> = resolveBounds(motion, undefined);
 
   function configure(next: DragOptions): void {
@@ -173,7 +182,7 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
   function startDrag(event: PointerEvent): void {
     const x = motion.get("x");
     const y = motion.get("y");
-    const overdrag = options.overdrag ?? DEFAULT_OVERDRAG;
+    const overdrag = sanitizeNonNegative(options.overdrag, DEFAULT_OVERDRAG);
     isDragging = true;
     interruptedTarget = undefined;
     bounds = resolveBounds(motion, options.bounds);
@@ -183,12 +192,16 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
     tracker.reset();
     tracker.add(event.timeStamp, x, y);
     element.addEventListener("lostpointercapture", handleCancel);
-    element.setPointerCapture(event.pointerId);
+    try {
+      element.setPointerCapture(event.pointerId);
+    } catch {
+      // 合成イベントや切り離し直後の要素では失敗することがあるため，リスナーは維持して継続する．
+    }
     options.onStart?.();
   }
 
   function follow(timeMs: number): void {
-    const overdrag = options.overdrag ?? DEFAULT_OVERDRAG;
+    const overdrag = sanitizeNonNegative(options.overdrag, DEFAULT_OVERDRAG);
     motion.set(
       pickAxes(
         applyRubberBand(clientX + grabX, bounds.left, bounds.right, overdrag),
@@ -199,11 +212,11 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
     tracker.add(timeMs, motion.get("x"), motion.get("y"));
   }
 
-  function release(velocity: DragPoint): void {
+  function release(velocity: DragPoint, canceled = false): void {
     const x = motion.get("x");
     const y = motion.get("y");
     // 動きを減らす設定では，離した場所から遠くへ飛ばさない．
-    const glide = motion.isReduced() ? 0 : Math.max(options.glide ?? DEFAULT_GLIDE_SECONDS, 0);
+    const glide = motion.isReduced() ? 0 : sanitizeNonNegative(options.glide, DEFAULT_GLIDE_SECONDS);
     const glideX = x + velocity.x * glide;
     const glideY = y + velocity.y * glide;
     const result: DragRelease = {
@@ -213,13 +226,20 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
       velocityY: velocity.y,
       projectedX: clamp(glideX, bounds.left, bounds.right),
       projectedY: clamp(glideY, bounds.top, bounds.bottom),
+      canceled,
     };
-    const target = chooseTarget(result);
+    const target = canceled
+      ? { x: result.projectedX, y: result.projectedY }
+      : chooseTarget(result);
     if (usesX) {
       settleAxis("x", target.x, glideX, velocity.x, glide);
     }
     if (usesY) {
       settleAxis("y", target.y, glideY, velocity.y, glide);
+    }
+    if (canceled && options.onCancel) {
+      options.onCancel(result);
+      return;
     }
     options.onEnd?.(result);
   }
@@ -242,7 +262,8 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
   ): void {
     let spring = options.releaseSpring;
     let startVelocity = velocity;
-    if (target === glideTarget) {
+    const isFreeGlide = options.snapTo === undefined && target === glideTarget;
+    if (isFreeGlide) {
       // 臨界減衰のばねで，目標を「速度×滑る秒数」先に置くと，指数的に減速する動きと一致する．
       // 滑らない設定で速度を残すと行き過ぎてから戻るため，その場合は速度を捨てる．
       spring = glide > 0 ? new Spring({ response: 2 * Math.PI * glide, dampingRatio: 1 }) : spring;
@@ -257,7 +278,7 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
     const target = interruptedTarget;
     endPress();
     if (wasDragging) {
-      release({ x: 0, y: 0 });
+      release({ x: 0, y: 0 }, true);
     } else if (target) {
       motion.to(target);
     }
@@ -272,10 +293,41 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
     window.removeEventListener("pointerup", handleUp);
     window.removeEventListener("pointercancel", handleCancel);
     element.removeEventListener("lostpointercapture", handleCancel);
-    if (capturedId !== undefined && element.hasPointerCapture(capturedId)) {
-      element.releasePointerCapture(capturedId);
+    if (capturedId !== undefined) {
+      try {
+        if (element.hasPointerCapture(capturedId)) {
+          element.releasePointerCapture(capturedId);
+        }
+      } catch {
+        // 既にキャプチャが失われている場合は無視する．
+      }
     }
     motion.setHeld(false);
+  }
+
+  /** ドラッグの終わりをボタンなどのクリックと取り違えないようにする． */
+  function suppressNextClick(): void {
+    clearClickSuppression?.();
+    const listenerOptions = { capture: true };
+    const suppress = (event: Event): void => {
+      if (
+        typeof Node !== "undefined" &&
+        event.target instanceof Node &&
+        !element.contains(event.target)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      clearClickSuppression?.();
+    };
+    const timer = setTimeout(() => clearClickSuppression?.(), CLICK_GRACE_MS);
+    clearClickSuppression = () => {
+      clearTimeout(timer);
+      window.removeEventListener("click", suppress, listenerOptions);
+      clearClickSuppression = undefined;
+    };
+    window.addEventListener("click", suppress, listenerOptions);
   }
 
   configure(initialOptions);
@@ -291,8 +343,9 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
     },
     configure,
     dispose() {
+      clearClickSuppression?.();
       if (pointerId !== undefined) {
-        cancelPress();
+        endPress();
       }
       element.removeEventListener("pointerdown", handleDown);
       element.removeEventListener("dragstart", preventDefault);
@@ -303,17 +356,6 @@ export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Dr
 
 function preventDefault(event: Event): void {
   event.preventDefault();
-}
-
-/** ドラッグの終わりをボタンなどのクリックと取り違えないようにする． */
-function suppressNextClick(): void {
-  const suppress = (event: Event): void => {
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  const listenerOptions = { capture: true, once: true };
-  window.addEventListener("click", suppress, listenerOptions);
-  setTimeout(() => window.removeEventListener("click", suppress, listenerOptions), CLICK_GRACE_MS);
 }
 
 /** 動かせる範囲を，元の位置からのずれで求める． */
