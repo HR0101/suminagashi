@@ -33,7 +33,11 @@ export function prefersReducedMotion(): boolean {
   return getQuery()?.matches ?? false;
 }
 
-/** OSの「視差効果を減らす」設定が変わったときに呼ばれる関数を登録する．戻り値で解除する． */
+/**
+ * OSの「視差効果を減らす」設定が変わったときに呼ばれる関数を登録する．
+ * @param listener 設定変更後の真偽値を受け取るコールバック．
+ * @returns 購読を解除する関数．
+ */
 export function onReducedMotionChange(listener: (reduced: boolean) => void): () => void {
   const target = getQuery();
   if (listeners.size === 0 && typeof target?.addEventListener === "function") {

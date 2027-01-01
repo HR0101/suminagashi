@@ -104,7 +104,11 @@ export class Motion {
     this.#respectsReducedMotion = options.respectReducedMotion ?? this.#respectsReducedMotion;
   }
 
-  /** 目標へ動かす．動作中に呼ぶと，今の位置と速度から新しい目標へ向かう． */
+  /**
+   * 目標へ動かす．動作中に呼ぶと，今の位置と速度から新しい目標へ向かう．
+   * @param values 動かす目標値．
+   * @param options この移動だけに使うばね設定や初期速度．
+   */
   to(values: MotionValues, options: MoveOptions = {}): void {
     if (this.#isDisposed) {
       return;
@@ -134,7 +138,10 @@ export class Motion {
     this.#wake();
   }
 
-  /** 動きを伴わずに値を変える．画面への反映は次の描画でまとめて行う． */
+  /**
+   * 動きを伴わずに値を変える．画面への反映は次の描画でまとめて行う．
+   * @param values 即時反映する値．
+   */
   set(values: MotionValues): void {
     if (this.#isDisposed) {
       return;
@@ -402,7 +409,12 @@ export class Motion {
 // 1つの要素を2つの Motion が取り合わないよう，作ったものを覚えておく．
 const motions = new WeakMap<HTMLElement, Motion>();
 
-/** 要素を動かせるようにする．同じ要素に対しては，いつも同じ Motion を返す． */
+/**
+ * 要素を動かせるようにする．同じ要素に対しては，いつも同じ Motion を返す．
+ * @param element 動かす対象の要素．
+ * @param options ばねや視差効果の設定．
+ * @returns 要素にひも付いた Motion インスタンス．
+ */
 export function animate(element: HTMLElement, options: MotionOptions = {}): Motion {
   const existing = motions.get(element);
   if (existing) {

@@ -72,7 +72,12 @@ function sanitizeNonNegative(value: number | undefined, fallback: number): numbe
   return value !== undefined && Number.isFinite(value) ? Math.max(value, 0) : fallback;
 }
 
-/** animate で作った動きに，ドラッグの操作を付ける． */
+/**
+ * animate で作った動きに，ドラッグの操作を付ける．
+ * @param motion ドラッグ操作を付ける Motion インスタンス．
+ * @param initialOptions 軸・範囲・滑り・スナップ等の初期設定．
+ * @returns 設定変更と破棄を行う Drag コントローラ．
+ */
 export function enableDrag(motion: Motion, initialOptions: DragOptions = {}): Drag {
   const { element } = motion;
   const { style } = element;

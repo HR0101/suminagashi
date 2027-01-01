@@ -75,7 +75,11 @@ export class Fluid {
     }
   }
 
-  /** 要素を液体に加える．要素の背景は，液体が見えるように透明にしておく． */
+  /**
+   * 要素を液体に加える．要素の背景は，液体が見えるように透明にしておく．
+   * @param element 液体として描く要素．
+   * @param options 角の丸みや結合相手の指定．
+   */
   add(element: HTMLElement, options: FluidShapeOptions = {}): void {
     this.remove(element);
     const member: Member = {
@@ -109,7 +113,10 @@ export class Fluid {
     this.#requestDraw();
   }
 
-  /** つながる間隔や色を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
+  /**
+   * つながる間隔や色を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る．
+   * @param options 更新する液体オプション．
+   */
   configure(options: FluidOptions): void {
     const current = this.#options;
     const names = Object.keys(options) as (keyof FluidOptions)[];
@@ -255,7 +262,12 @@ function updateShape({ motion, shape, homeX, homeY, halfWidth, halfHeight, radiu
   shape.blend = opacity;
 }
 
-/** container の背面に液体を描けるようにする． */
+/**
+ * container の背面に液体を描けるようにする．
+ * @param container 液体Canvasを背面に配置する親要素．
+ * @param options つながる距離や色などの初期設定．
+ * @returns 要素の追加・削除・破棄を行う Fluid インスタンス．
+ */
 export function createFluid(container: HTMLElement, options: FluidOptions = {}): Fluid {
   const fluid = new Fluid(options);
   fluid.attach(container);

@@ -84,7 +84,11 @@ function stopLoopIfEmpty(): void {
   }
 }
 
-/** 処理をループに加える．既に加わっている場合や，描画フレームのない環境では何もしない． */
+/**
+ * 処理をループに加える．既に加わっている場合や，描画フレームのない環境では何もしない．
+ * @param task 毎フレーム実行するコールバック．継続する間は true を返す．
+ * @param phase 実行段階．`"update"` のあとに `"render"` が実行される．
+ */
 export function startTask(task: FrameTask, phase: FramePhase = "update"): void {
   if (typeof requestAnimationFrame !== "function") {
     return;
@@ -97,7 +101,10 @@ export function startTask(task: FrameTask, phase: FramePhase = "update"): void {
   }
 }
 
-/** 処理をループから外す． */
+/**
+ * 処理をループから外す．
+ * @param task 解除するコールバック．
+ */
 export function stopTask(task: FrameTask): void {
   updateTasks.delete(task);
   renderTasks.delete(task);
