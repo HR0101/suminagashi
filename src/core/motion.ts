@@ -5,15 +5,18 @@ import { prefersReducedMotion } from "./motionPreference.js";
 import { toSpring, type Spring, type SpringConfig } from "./springSolver.js";
 import { SpringValue } from "./springValue.js";
 
-/** 動かせる値．x と y は px，rotate は度，scale と opacity は倍率で表す． */
+/** 動かせる値．x と y は px，rotate は度，scale/scaleX/scaleY と opacity は倍率で表す． */
 export interface MotionValues {
   x?: number;
   y?: number;
   scale?: number;
+  scaleX?: number;
+  scaleY?: number;
   rotate?: number;
   opacity?: number;
 }
 
+export type MotionElement = HTMLElement | SVGElement;
 export type MotionChannel = keyof MotionValues;
 
 export interface MotionOptions extends Partial<SpringConfig> {
@@ -29,6 +32,8 @@ export interface MoveOptions {
   spring?: Partial<SpringConfig>;
   /** 動き始めの速度（1秒あたり）．省くと今の速度を引き継ぐ． */
   velocity?: MotionValues;
+  /** 中断シグナル．発火するとその場で動きを止める． */
+  signal?: AbortSignal | undefined;
 }
 
 interface ChannelSettings {
@@ -42,6 +47,8 @@ const CHANNEL_SETTINGS: Readonly<Record<MotionChannel, ChannelSettings>> = {
   x: { initial: 0, restDistance: 0.05, restSpeed: 1 },
   y: { initial: 0, restDistance: 0.05, restSpeed: 1 },
   scale: { initial: 1, restDistance: 0.0005, restSpeed: 0.01 },
+  scaleX: { initial: 1, restDistance: 0.0005, restSpeed: 0.01 },
+  scaleY: { initial: 1, restDistance: 0.0005, restSpeed: 0.01 },
   rotate: { initial: 0, restDistance: 0.05, restSpeed: 1 },
   opacity: { initial: 1, restDistance: 0.002, restSpeed: 0.02 },
 };
@@ -70,12 +77,16 @@ function assertValues(values: MotionValues, label: string): void {
 }
 
 /** 1つの要素の動き．animate で作る．要素の transform はこのクラスが上書きする． */
-export class Motion {
+export class Motion<E extends MotionElement = HTMLElement> {
   readonly #channels: Partial<Record<MotionChannel, SpringValue>> = {};
   readonly #activeChannels: SpringValue[] = [];
-  readonly #updateListeners = new Set<() => void>();
+  readonly #updateListeners = new Set<(deltaSeconds: number) => void>();
+  readonly #startListeners = new Set<() => void>();
+  readonly #completeListeners = new Set<() => void>();
+  readonly #disposeListeners = new Set<() => void>();
   readonly #originalStyle: { transform: string; opacity: string; willChange: string };
   #settleResolvers: ((isSettled: boolean) => void)[] = [];
+  #abortCleanup: (() => void) | undefined;
   #spring: Spring;
   #respectsReducedMotion = true;
   #writtenTransform = "";
@@ -87,7 +98,7 @@ export class Motion {
   #isDisposed = false;
 
   constructor(
-    readonly element: HTMLElement,
+    readonly element: E,
     options: MotionOptions = {},
   ) {
     const { transform, opacity, willChange } = element.style;
@@ -110,11 +121,13 @@ export class Motion {
    * @param options この移動だけに使うばね設定や初期速度．
    */
   to(values: MotionValues, options: MoveOptions = {}): void {
-    if (this.#isDisposed) {
+    if (this.#isDisposed || options.signal?.aborted) {
       return;
     }
     assertValues(values, "目標");
     assertValues(options.velocity ?? {}, "速度");
+    this.#bindAbortSignal(options.signal);
+    const wasMoving = this.#isMoving;
     const spring = options.spring ? toSpring(options.spring, this.#spring) : this.#spring;
     const isReduced = this.isReduced();
     let hasMotionTarget = false;
@@ -136,6 +149,9 @@ export class Motion {
       this.#promote();
     }
     this.#wake();
+    if (!wasMoving) {
+      this.#notifyListeners(this.#startListeners);
+    }
   }
 
   /**
@@ -190,6 +206,7 @@ export class Motion {
     if (this.#isDisposed) {
       return;
     }
+    this.#clearAbortSignal();
     for (const channel of this.#activeChannels) {
       channel.jumpTo(channel.current);
     }
@@ -223,10 +240,34 @@ export class Motion {
   }
 
   /** 値が変わるフレームごとに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
-  onUpdate(listener: () => void): () => void {
+  onUpdate(listener: (deltaSeconds: number) => void): () => void {
     this.#updateListeners.add(listener);
     return () => {
       this.#updateListeners.delete(listener);
+    };
+  }
+
+  /** 静止状態から動き始めるときに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onStart(listener: () => void): () => void {
+    this.#startListeners.add(listener);
+    return () => {
+      this.#startListeners.delete(listener);
+    };
+  }
+
+  /** すべての動きが静止したときに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    this.#completeListeners.add(listener);
+    return () => {
+      this.#completeListeners.delete(listener);
+    };
+  }
+
+  /** 破棄されるときに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onDispose(listener: () => void): () => void {
+    this.#disposeListeners.add(listener);
+    return () => {
+      this.#disposeListeners.delete(listener);
     };
   }
 
@@ -245,21 +286,37 @@ export class Motion {
     return this.#isDisposed;
   }
 
-  /** 動きを止め，要素のスタイルを元に戻す．onUpdate の登録先には，最後に1回だけ知らせる． */
+  /** 動きを止め，要素のスタイルを元に戻す．onUpdate と onDispose の登録先に知らせる． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
     this.#isMoving = false;
+    this.#clearAbortSignal();
     stopTask(this.#advance);
     Object.assign(this.element.style, this.#originalStyle);
     motions.delete(this.element);
     this.#resolveSettled(false);
-    const listeners = [...this.#updateListeners];
+    const updateListeners = [...this.#updateListeners];
     this.#updateListeners.clear();
-    for (const listener of listeners) {
-      listener();
+    for (const listener of updateListeners) {
+      try {
+        listener(0);
+      } catch (error) {
+        reportTaskError(error);
+      }
+    }
+    const disposeListeners = [...this.#disposeListeners];
+    this.#disposeListeners.clear();
+    this.#startListeners.clear();
+    this.#completeListeners.clear();
+    for (const listener of disposeListeners) {
+      try {
+        listener();
+      } catch (error) {
+        reportTaskError(error);
+      }
     }
   }
 
@@ -273,7 +330,7 @@ export class Motion {
       this.#hasWoken = false;
       for (const listener of [...this.#updateListeners]) {
         try {
-          listener();
+          listener(deltaSeconds);
         } catch (error) {
           reportTaskError(error);
         }
@@ -282,12 +339,43 @@ export class Motion {
       // 通知を受けた側が新しい目標を渡した場合は，静止とみなさず次のフレームも続ける．
       this.#isMoving = !this.#isDisposed && (isMoving || this.#hasWoken);
       if (!this.#isMoving && !this.#isHeld && !this.#isDisposed) {
+        this.#clearAbortSignal();
         this.#demote();
         this.#resolveSettled(true);
+        this.#notifyListeners(this.#completeListeners);
       }
     }
     return this.#isMoving;
   };
+
+  #notifyListeners(listeners: Set<() => void>): void {
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        reportTaskError(error);
+      }
+    }
+  }
+
+  #bindAbortSignal(signal: AbortSignal | undefined): void {
+    this.#clearAbortSignal();
+    if (!signal) {
+      return;
+    }
+    const onAbort = (): void => {
+      this.stop();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    this.#abortCleanup = () => {
+      signal.removeEventListener("abort", onAbort);
+      this.#abortCleanup = undefined;
+    };
+  }
+
+  #clearAbortSignal(): void {
+    this.#abortCleanup?.();
+  }
 
   #wake(): void {
     if (this.#isDisposed) {
@@ -317,6 +405,8 @@ export class Motion {
       isChannelMoving(channels.x) ||
       isChannelMoving(channels.y) ||
       isChannelMoving(channels.scale) ||
+      isChannelMoving(channels.scaleX) ||
+      isChannelMoving(channels.scaleY) ||
       isChannelMoving(channels.rotate);
     const hasOpacity = isChannelMoving(channels.opacity);
     let nextWillChange = "";
@@ -350,7 +440,12 @@ export class Motion {
     if (channels.rotate) {
       transform += ` rotate(${roundTo(channels.rotate.current, PIXEL_PRECISION)}deg)`;
     }
-    if (channels.scale) {
+    if (channels.scaleX || channels.scaleY) {
+      const baseScale = channels.scale?.current ?? 1;
+      const sx = roundTo(baseScale * (channels.scaleX?.current ?? 1), RATIO_PRECISION);
+      const sy = roundTo(baseScale * (channels.scaleY?.current ?? 1), RATIO_PRECISION);
+      transform += ` scale(${sx}, ${sy})`;
+    } else if (channels.scale) {
       transform += ` scale(${roundTo(channels.scale.current, RATIO_PRECISION)})`;
     }
     if (transform !== this.#writtenTransform) {
@@ -407,19 +502,22 @@ export class Motion {
 }
 
 // 1つの要素を2つの Motion が取り合わないよう，作ったものを覚えておく．
-const motions = new WeakMap<HTMLElement, Motion>();
+const motions = new WeakMap<MotionElement, Motion<MotionElement>>();
 
 /**
  * 要素を動かせるようにする．同じ要素に対しては，いつも同じ Motion を返す．
- * @param element 動かす対象の要素．
+ * @param element 動かす対象の要素（HTMLElement または SVGElement）．
  * @param options ばねや視差効果の設定．
  * @returns 要素にひも付いた Motion インスタンス．
  */
-export function animate(element: HTMLElement, options: MotionOptions = {}): Motion {
+export function animate<E extends MotionElement>(
+  element: E,
+  options: MotionOptions = {},
+): Motion<E> {
   const existing = motions.get(element);
   if (existing) {
     existing.configure(options);
-    return existing;
+    return existing as Motion<E>;
   }
   const motion = new Motion(element, options);
   motions.set(element, motion);

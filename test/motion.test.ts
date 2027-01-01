@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { animate } from "../src/core/motion.js";
 import { onReducedMotionChange } from "../src/core/motionPreference.js";
+import { SpringValue } from "../src/core/springValue.js";
 import {
   advanceFrame,
   countPendingFrames,
@@ -282,4 +283,40 @@ test("transform のみ・opacity のみで willChange を最適化する", () =>
   m2.to({ opacity: 0 });
   assert.equal(opacityFake.style["willChange"], "opacity");
   m2.dispose();
+});
+
+test("scaleX / scaleY・ライフサイクルフック・AbortSignal・SpringValue.drive が動作する", () => {
+  const { fake, element } = createElement();
+  const motion = animate(element);
+  const events: string[] = [];
+  const deltas: number[] = [];
+  motion.onStart(() => events.push("start"));
+  motion.onUpdate((delta) => deltas.push(delta));
+  motion.onComplete(() => events.push("complete"));
+  motion.onDispose(() => events.push("dispose"));
+  motion.to({ scaleX: 1.5, scaleY: 0.5 });
+  runUntilIdle();
+  assert.equal(fake.style["transform"], "translate(0px, 0px) scale(1.5, 0.5)");
+  assert.deepEqual(events, ["start", "complete"]);
+  assert.ok(deltas.length > 0 && deltas.every((d) => Number.isFinite(d)));
+
+  const controller = new AbortController();
+  motion.to({ x: 300 }, { signal: controller.signal });
+  advanceFrame();
+  controller.abort();
+  assert.equal(countPendingFrames(), 0);
+  const stoppedX = motion.get("x");
+  assert.ok(stoppedX > 0 && stoppedX < 300);
+
+  motion.dispose();
+  assert.equal(events.at(-1), "dispose");
+
+  const values: number[] = [];
+  const spring = new SpringValue(0);
+  spring.target = 100;
+  const stopDrive = spring.drive((value) => values.push(value));
+  runUntilIdle();
+  assert.ok(values.length > 1);
+  assert.equal(values.at(-1), 100);
+  stopDrive();
 });

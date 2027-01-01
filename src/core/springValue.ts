@@ -1,3 +1,4 @@
+import { startTask, stopTask, type FrameTask } from "./frameLoop.js";
 import { toSpring, type Spring, type SpringConfig } from "./springSolver.js";
 
 /** 目標との差と速度がこれを下回ったら静止とみなす．単位は値そのもの（pxなど）． */
@@ -73,5 +74,22 @@ export class SpringValue {
     this.current = this.target + k.offsetFromOffset * offset + k.offsetFromVelocity * velocity;
     this.velocity = k.velocityFromOffset * offset + k.velocityFromVelocity * velocity;
     return true;
+  }
+
+  /**
+   * 共有描画ループで自動的にステップを進め，静止すると自動停止する．
+   * @param onUpdate 毎フレーム現在の値を受け取るコールバック．
+   * @returns ループから外す停止関数．
+   */
+  drive(onUpdate: (value: number) => void): () => void {
+    const task: FrameTask = (deltaSeconds) => {
+      const isMoving = this.step(deltaSeconds);
+      onUpdate(this.current);
+      return isMoving;
+    };
+    startTask(task);
+    return () => {
+      stopTask(task);
+    };
   }
 }

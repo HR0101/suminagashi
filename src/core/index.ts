@@ -1,5 +1,6 @@
 export { enableDrag } from "./drag.js";
 export type { Drag, DragAxis, DragOptions, DragRelease } from "./drag.js";
+export { VelocityTracker } from "./dragMath.js";
 export type { DragBounds, DragPoint } from "./dragMath.js";
 export { isLoopRunning, startTask, stopTask } from "./frameLoop.js";
 export type { FramePhase, FrameTask } from "./frameLoop.js";
@@ -7,6 +8,7 @@ export { animate } from "./motion.js";
 export type {
   Motion,
   MotionChannel,
+  MotionElement,
   MotionOptions,
   MotionValues,
   MoveOptions,
