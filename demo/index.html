@@ -94,6 +94,16 @@
         <input id="distance" type="range" min="0" max="60" value="26" />
         <output id="distanceValue">26px</output>
       </label>
+      <label>
+        伸びる倍率
+        <input id="stretch" type="range" min="1" max="5" step="0.1" value="2.8" />
+        <output id="stretchValue">2.8x</output>
+      </label>
+      <label>
+        格子の幅
+        <input id="cellSize" type="range" min="3" max="14" step="1" value="6" />
+        <output id="cellSizeValue">6px</output>
+      </label>
       <span>1フレームの処理 <output id="cost">-</output></span>
       <span>描画ループ <output id="loop">停止</output></span>
     </footer>

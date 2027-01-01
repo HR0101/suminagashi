@@ -33,13 +33,14 @@ card.to({ x: 200, scale: 1.1 });
 
 | 名前 | 内容 |
 | --- | --- |
-| `to(values, options)` | 目標へ動かします．`x`，`y`（px），`scale`，`rotate`（度），`opacity` を指定できます |
+| `to(values, options)` | 目標へ動かします．`x`，`y`（px），`scale`，`scaleX`，`scaleY`，`rotate`（度），`opacity` を指定できます．`options.signal` で `AbortSignal` による中断も可能です．`HTMLElement` と `SVGElement` に対応します |
 | `set(values)` | 動きを伴わずに値を変えます |
 | `stop()` | 今の位置で止めます |
 | `get(name)`，`getVelocity(name)`，`getTarget(name)` | 今の値，速度，向かっている目標を返します |
 | `setHeld(isHeld)` | ドラッグなど外から位置を保持している間，静止扱いしないよう伝えます |
 | `configure(options)` | ばねの設定や `respectReducedMotion` をあとから変えます |
-| `onUpdate(listener)` | 動いている間，フレームごとに呼ばれます |
+| `onUpdate(listener)` | 動いている間，フレームごとに `deltaSeconds` 付きで呼ばれます |
+| `onStart(listener)`，`onComplete(listener)`，`onDispose(listener)` | 動作開始・静止完了・破棄のタイミングで呼ばれます |
 | `settled()` | 静止すると `true`，その前に破棄されると `false` で解決する Promise を返します |
 | `dispose()` | 動きを止め，要素のスタイルを元に戻します |
 
@@ -70,9 +71,10 @@ enableDrag(animate(element), {
 | `glide` | 離したあとに滑る長さです（既定は0.25秒，0で滑りません） |
 | `snapTo` | 離したあとに収まる位置です．候補の一覧か，位置を返す関数を指定します |
 | `releaseSpring` | 収まる位置や端へ戻るときのばね設定です |
-| `onStart`，`onEnd`，`onCancel` | ドラッグ開始・終了・打ち切り（`pointercancel` 等）のコールバックです |
+| `handle`，`ignore` | ドラッグを開始できる要素／セレクタと，開始しないセレクタです（Shadow DOM 対応） |
+| `onStart`，`onMove`，`onEnd`，`onCancel` | ドラッグ開始・移動中・終了・打ち切り（`pointercancel` 等）のコールバックです |
 
-戻り値の `Drag` は `isDragging`・`configure(options)`・`dispose()` を持ちます．
+戻り値の `Drag` は `isDragging`・`configure(options)`・`cancel()`・`setEnabled(enabled)`・`dispose()` を持ちます．同一 `Motion` への二重登録は自動で置き換えられ，`motion.dispose()` に連動して解除されます．
 
 ## 低レベルAPI（ばね値・描画ループ・視差効果）
 
@@ -80,8 +82,10 @@ enableDrag(animate(element), {
 
 | 名前 | 内容 |
 | --- | --- |
-| `SpringValue` | DOMに依存しない単一数値のばね計算です．`current`・`velocity`・`target`・`step(dt)` を持ちます |
-| `DEFAULT_SPRING` | 既定のばね設定（`response: 0.4`, `dampingRatio: 0.82`）です |
+| `SpringValue` | DOMに依存しない単一数値のばね計算です．`current`・`velocity`・`target`・`step(dt)`・`drive(onUpdate)` を持ちます |
+| `DEFAULT_SPRING`，`SPRING_PRESETS` | 既定のばね設定と用途別プリセット（`default`/`snappy`/`gentle`/`bouncy`/`stiff`/`smooth`）です |
+| `fromPhysicalSpring`，`toPhysicalSpring` | `stiffness`/`damping`/`mass` と `response`/`dampingRatio` を相互変換します |
+| `VelocityTracker` | 直近の位置履歴から速度（px/秒）を求めるヘルパーです（240Hz 入力対応） |
 | `startTask(task, phase)`，`stopTask(task)` | 全体で1つだけ動く共有描画ループへ処理（`"update"` または `"render"`）を登録・解除します |
 | `isLoopRunning()` | 共有描画ループが動作中かどうかを返します |
 | `prefersReducedMotion()` | OSの「視差効果を減らす」設定が有効かどうかを返します |
@@ -108,7 +112,12 @@ animate(button).to({ x: 120 }); // 液体も同じフレームで付いていく
 | --- | --- |
 | `mergeDistance` | この間隔（px）より近づくとつながります（既定は24） |
 | `stretch` | つながる間隔の何倍まで伸びてからちぎれるかです（既定は2.8） |
-| `fill` | 液体の色です |
+| `fill` | 液体の色です（文字列・`CanvasGradient`・`CanvasPattern`） |
+| `blendRange` | 混ぜ合わせる幅（px）です．省くと `mergeDistance` の 1.5 倍を使います |
+| `holdSeconds` | 離れたままの糸が切れるまでの時間（秒）です（既定は `0.7`） |
+| `maxPixelRatio` | 描画解像度の最大画素倍率です（既定は `2`） |
+| `renderPath` | 輪郭パス構築後のカスタム描画フックです |
+| `onMerge`，`onTear` | 2つの図形が新しくつながったとき／切れたときのコールバックです |
 | `cellSize` | 輪郭を求める格子の幅（px）です（既定は6）．小さいほど細い部分を拾えますが，計算が増えます |
 | `respectReducedMotion` | OSの「視差効果を減らす」設定に従い，糸の伸縮を省くかどうかです（既定は `true`） |
 
@@ -117,10 +126,13 @@ animate(button).to({ x: 120 }); // 液体も同じフレームで付いていく
 | 名前 | 内容 |
 | --- | --- |
 | `add(element, options)` | 要素を加えます．`radius` で角の丸みを，`bondTo` で糸を結ぶ相手を指定できます |
-| `remove(element)` | 要素を外します．要素の動きは残ります |
-| `configure(options)` | 表3の設定をあとから変えます |
+| `remove(element)`，`clear()`，`has(element)` | 要素の削除・全消去・登録確認を行います |
+| `bond(a, b)`，`unbond(a, b)`，`isBonded(a, b)` | 2つの要素の結合を動的に追加・解除・確認します |
+| `configure(options)` | 表4の設定をあとから変えます |
 | `refresh()` | 位置を測り直します．大きさを変えずに配置だけを変えたときに呼びます |
 | `dispose()` | 液体を消し，`container` のスタイルを元に戻します |
+
+低レベル出力として `FluidSurface`（`OffscreenCanvas` 対応・`group` による自動結合分離対応）・`traceContour`・`sampleField`・`createStrand`・`prepareStrand` も `suminagashi/fluid` から利用できます．
 
 次の制限があります．
 
@@ -191,6 +203,8 @@ function Stage() {
 | `useFluid(ref, options)` | ref が指す要素の背面に液体を描きます |
 | `useTide(ref, values, options)` | ref が指す要素の背面に境界線を描きます．戻り値の `current` から `push` を呼べます |
 | `useFluidShape(fluid, ref, options)` | 要素を液体に加えます．`bondTo` には ref の一覧を渡します |
+
+Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](docs/frameworks.md) を参照してください．
 
 ## 設計方針と対象外（Non-goals）
 

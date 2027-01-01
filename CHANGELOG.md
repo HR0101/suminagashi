@@ -7,6 +7,12 @@
 ### Added
 
 - `FluidSurface.dispose()` と `FluidSurface.isDisposed`，および `respectReducedMotion` オプションを追加
+- `FluidSurface` / `Fluid` に `hasShape`/`has`・`clear`・動的 `bond`/`unbond`/`isBonded`，`onMerge`/`onTear`，`renderPath`，`blendRange`/`holdSeconds`/`maxPixelRatio`，`CanvasGradient`/`CanvasPattern` 塗り，疎配置クラスタ分割，`OffscreenCanvas` 対応，`group` 分離を追加
+- `suminagashi/fluid` から `FluidSurface`・`traceContour`・`sampleField`・`createStrand`・`prepareStrand` 等を公開
+- `Motion` で `SVGElement` 対応（ジェネリック型互換），`scaleX`/`scaleY`，`onStart`/`onComplete`/`onDispose`，`onUpdate(deltaSeconds)`，`AbortSignal` 対応を追加
+- `SpringValue.drive()` と `SPRING_PRESETS`・`fromPhysicalSpring`・`toPhysicalSpring`・`VelocityTracker` を公開
+- `enableDrag` に二重登録防止，`motion.dispose()` 連動解除，`handle`/`ignore`，`onMove`，`cancel()`，`setEnabled()`，Shadow DOM（`composedPath()`）対応，240Hz 向け速度履歴拡張（32 件）を追加
+- `docs/frameworks.md`（React/Vue/Svelte/OffscreenCanvas レシピ）を追加し，デモに `stretch` / `cellSize` スライダーを追加
 - `onReducedMotionChange` を `suminagashi` から公開し，OS の「視差効果を減らす」設定の動的変更へ追従可能に
 - `DragRelease.canceled` と `DragOptions.onCancel` を追加し，操作打ち切りと正常終了を区別可能に
 - `scripts/verifyDist.mjs`・`npm run verify:dist`・`npm run check`・CI 検証ジョブを追加

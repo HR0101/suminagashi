@@ -31,6 +31,8 @@ function getElement<T extends HTMLElement>(id: string): T {
 const stage = getElement("stage");
 const menuButton = getElement("menu");
 const distanceInput = getElement<HTMLInputElement>("distance");
+const stretchInput = getElement<HTMLInputElement>("stretch");
+const cellSizeInput = getElement<HTMLInputElement>("cellSize");
 const costOutput = getElement("cost");
 const loopOutput = getElement("loop");
 
@@ -151,5 +153,13 @@ menuButton.addEventListener("click", () => {
 distanceInput.addEventListener("input", () => {
   fluid.configure({ mergeDistance: Number(distanceInput.value) });
   getElement("distanceValue").textContent = `${distanceInput.value}px`;
+});
+stretchInput.addEventListener("input", () => {
+  fluid.configure({ stretch: Number(stretchInput.value) });
+  getElement("stretchValue").textContent = `${Number(stretchInput.value).toFixed(1)}x`;
+});
+cellSizeInput.addEventListener("input", () => {
+  fluid.configure({ cellSize: Number(cellSizeInput.value) });
+  getElement("cellSizeValue").textContent = `${cellSizeInput.value}px`;
 });
 new ResizeObserver(readLayout).observe(stage);
