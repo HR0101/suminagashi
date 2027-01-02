@@ -519,3 +519,9 @@ Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](d
 | `npm run verify:dist` | `dist/` の公開エントリと主要シンボル解決の確認 |
 | `npm run bench` | 融合，コア，境界線の負荷の計測（Google Chromeが必要） |
 | `npm run bench:safari` | Safariでの負荷の計測（計測中はSafariのウィンドウを表示しておく） |
+
+## ライセンス
+
+Copyright (C) 2027 HR0101
+
+GNU General Public License v3.0（`GPL-3.0-only`）で公開しています．条文は [LICENSE](LICENSE) を参照してください．このライブラリを組み込んだソフトウェアを配布する場合は，そのソフトウェア全体を，ソースコードの提供を含むGPL 3.0の条件に従って配布する必要があります．

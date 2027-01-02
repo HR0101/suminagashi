@@ -1,13 +1,12 @@
 {
   "name": "suminagashi",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "ばね物理による追従と，液体のような融合を扱う軽量なUIアニメーションライブラリ",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "author": "HR0101",
   "repository": {
     "type": "git",
-    "url": "https://github.com/HR0101/suminagashi.git"
+    "url": "git+https://github.com/HR0101/suminagashi.git"
   },
   "homepage": "https://github.com/HR0101/suminagashi#readme",
   "bugs": {
@@ -31,7 +30,8 @@
   "type": "module",
   "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "exports": {
     ".": {
