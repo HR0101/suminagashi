@@ -555,6 +555,9 @@ export function useBrim(
   return brim;
 }
 
+/** アンカーを省いた場合や，アンカーの要素が画面にない場合の起点． */
+const DEFAULT_PLUME_ANCHOR: PlumeAnchor = "center";
+
 function resolvePlumeTarget(target: PlumeTarget | ElementRef | undefined): PlumeTarget | undefined {
   if (!target) {
     return undefined;
@@ -564,9 +567,9 @@ function resolvePlumeTarget(target: PlumeTarget | ElementRef | undefined): Plume
 
 function resolvePlumeAnchor(anchor: PlumeAnchor | ElementRef | undefined): PlumeAnchor {
   if (!anchor) {
-    return "center";
+    return DEFAULT_PLUME_ANCHOR;
   }
-  return isRef(anchor) ? (anchor.current ?? "center") : anchor;
+  return isRef(anchor) ? (anchor.current ?? DEFAULT_PLUME_ANCHOR) : anchor;
 }
 
 function isSamePlumeBox(a: unknown, b: unknown): boolean {
@@ -635,7 +638,7 @@ export function usePlume(
   };
   const appliedOpen = useRef(isOpen);
   const appliedPanel = useRef<PlumeTarget | undefined>(undefined);
-  const appliedAnchor = useRef<PlumeAnchor>("center");
+  const appliedAnchor = useRef<PlumeAnchor>(DEFAULT_PLUME_ANCHOR);
   const plume = useAttachment(ref, (element) => {
     const nextPanel = resolvePlumeTarget(panel);
     const nextAnchor = resolvePlumeAnchor(anchor);
@@ -658,32 +661,24 @@ export function usePlume(
     instance.configure(settings);
     const nextPanel = resolvePlumeTarget(panel);
     const nextAnchor = resolvePlumeAnchor(anchor);
-    const panelChanged = !isSamePlumeBox(appliedPanel.current, nextPanel);
-    const anchorChanged = !isSamePlumeBox(appliedAnchor.current, nextAnchor);
-    if (isOpen !== appliedOpen.current) {
-      appliedOpen.current = isOpen;
-      appliedPanel.current = nextPanel;
-      appliedAnchor.current = nextAnchor;
-      if (isOpen) {
-        instance.open({ panel: nextPanel, anchor: nextAnchor });
-      } else {
-        if (panelChanged) {
-          instance.setPanel(nextPanel);
-        }
-        if (anchorChanged) {
-          instance.setAnchor(nextAnchor);
-        }
-        instance.close();
-      }
-      return;
-    }
-    if (panelChanged) {
+    // 閉じると同時に外れたパネルを全体に置き換えると，縮む途中で全体へ広がるため，開くときまで待つ．
+    const canChangePanel = isOpen || nextPanel !== undefined;
+    const canChangeAnchor = isOpen || nextAnchor !== DEFAULT_PLUME_ANCHOR;
+    if (canChangePanel && !isSamePlumeBox(appliedPanel.current, nextPanel)) {
       appliedPanel.current = nextPanel;
       instance.setPanel(nextPanel);
     }
-    if (anchorChanged) {
+    if (canChangeAnchor && !isSamePlumeBox(appliedAnchor.current, nextAnchor)) {
       appliedAnchor.current = nextAnchor;
       instance.setAnchor(nextAnchor);
+    }
+    if (isOpen !== appliedOpen.current) {
+      appliedOpen.current = isOpen;
+      if (isOpen) {
+        instance.open();
+      } else {
+        instance.close();
+      }
     }
   });
   return plume;
@@ -1051,28 +1046,34 @@ export function useWell(
   ref: ElementRef,
   { target, open, ...look }: WellHookOptions = {},
 ): RefObject<Well | null> {
-  /** いま注目している要素．要素を指定せずに開いていれば null，閉じていれば undefined． */
-  const shown = useRef<HTMLElement | null>(undefined);
+  /**
+   * 最後に合わせた状態．注目している要素か，全体を覆っていれば null，閉じていれば false．
+   * open を省いている間は，戻り値の操作で変わるため，わからないことを undefined で表す．
+   */
+  const shown = useRef<HTMLElement | null | false>(undefined);
   return useConfigured(
     ref,
     look,
     (element) => {
       const isOpenWithoutTarget = open === true && resolveElement(target) === null;
-      shown.current = isOpenWithoutTarget ? null : undefined;
+      shown.current = isOpenWithoutTarget ? null : false;
       return createWell(element, { ...look, open: isOpenWithoutTarget });
     },
     (well) => {
       well.configure(look);
-      const wanted = open ? resolveElement(target) : undefined;
-      // open を省いた場合は，戻り値の focusElement などで動かす．
-      if (open === undefined || wanted === shown.current) {
+      if (open === undefined) {
+        shown.current = undefined;
+        return;
+      }
+      const wanted = open && resolveElement(target);
+      if (wanted === shown.current) {
         return;
       }
       shown.current = wanted;
-      if (wanted === undefined) {
+      if (wanted === false) {
         well.clear();
       } else if (wanted === null) {
-        well.open();
+        well.cover();
       } else {
         well.focusElement(wanted);
       }

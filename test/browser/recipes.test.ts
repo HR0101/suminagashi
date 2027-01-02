@@ -10,6 +10,7 @@ import {
   type LiquidPatternName,
   type LiquidRecipe,
 } from "../../src/recipes/index.js";
+import type { Ripple } from "../../src/ripple/index.js";
 import type { Seam } from "../../src/seam/index.js";
 import type { Swell } from "../../src/swell/index.js";
 import {
@@ -209,6 +210,26 @@ test("trigger で動かしたあと，clear で元の絵に戻る", async () => 
   }
 });
 
+test("動きを減らす設定では，常に動く型も含めて，操作のあとに止まる", async () => {
+  await window.setReducedMotion(true);
+  try {
+    for (const { design, pattern } of listRepresentatives()) {
+      const stage = createStage();
+      const liquid = attachLiquid(stage, design, getData(pattern));
+      liquid.trigger();
+      await waitUntilIdle();
+      liquid.trigger(0.8);
+      await waitUntilIdle();
+      liquid.clear();
+      await waitUntilIdle();
+      liquid.dispose();
+      stage.remove();
+    }
+  } finally {
+    await window.setReducedMotion(false);
+  }
+});
+
 test("autoBind を false にすると，操作しても動かない", async () => {
   for (const { design, pattern, interaction } of listRepresentatives()) {
     if (interaction === "ambient") {
@@ -225,6 +246,51 @@ test("autoBind を false にすると，操作しても動かない", async () =
     liquid.dispose();
     stage.remove();
   }
+});
+
+test("ボタンの波紋は，クリックでもキーボードでも，1回の操作で1つだけ広がる", async () => {
+  const button = Object.assign(document.createElement("button"), { textContent: "送信" });
+  const label = Object.assign(document.createElement("label"), {
+    innerHTML: '<input type="checkbox"> 同意する',
+  });
+  const box = createBox(BOX);
+  box.append(button, label);
+  const countDrops = async (
+    element: HTMLElement,
+    options: AttachLiquidOptions,
+    operate: () => Promise<void>,
+  ): Promise<number> => {
+    const liquid = attachLiquid(element, "button", { fill: FILL, ...options });
+    await operate();
+    const count = (liquid.instance as Ripple).activeCount;
+    liquid.dispose();
+    await operate();
+    expect((liquid.instance as Ripple).activeCount === 0, "破棄したあとも反応しています");
+    return count;
+  };
+  const press = (key: string) => async (): Promise<void> => {
+    button.focus();
+    await window.sendKey(key);
+  };
+  const expectCount = async (expected: number, options: AttachLiquidOptions): Promise<void> => {
+    const counts = [
+      await countDrops(button, options, () => click(button)),
+      await countDrops(button, options, press("Enter")),
+      await countDrops(button, options, press("Space")),
+      await countDrops(label, options, () => click(label)),
+    ];
+    expect(counts.every((count) => count === expected), `${JSON.stringify(options)}: ${counts}`);
+  };
+  await expectCount(1, {});
+  await expectCount(1, { style: "fill" });
+  await expectCount(0, { autoBind: false });
+
+  // 塗りの型も，キーボードで押したあとに塗られたままにならない．
+  const filled = attachLiquid(button, "button", { fill: FILL, style: "fill" });
+  await press("Enter")();
+  await waitUntilIdle();
+  expect((filled.instance as Ripple).activeCount === 0, "塗りが残っています");
+  filled.dispose();
 });
 
 test("タブは，選ばれている項目から始まり，クリックした項目へ移る", async () => {
@@ -314,6 +380,65 @@ test("スクロールの型は，要素自身・囲む要素・ページのう�
     window.scrollTo(0, 0);
     document.body.style.height = "";
   }
+});
+
+test("スクロールの型は，あとから値を渡すとスクロールから離れ，値をなくすと付いていく", async () => {
+  document.body.style.height = "3000px";
+  const host = createBox(`${BOX};overflow:visible;position:sticky;top:0`);
+  const scroller = createBox(BOX);
+  scroller.innerHTML = '<div style="height:600px"></div>';
+  const scrollTo = async (target: HTMLElement | Window, ratio: number): Promise<void> => {
+    const page = document.documentElement;
+    const { scrollHeight, clientHeight } = target instanceof Window ? page : target;
+    target.scrollTo(0, (scrollHeight - clientHeight) * ratio);
+    await waitFrames(2);
+    await waitUntilIdle();
+  };
+  try {
+    for (const [element, target] of [[host, window], [scroller, scroller]] as const) {
+      const liquid = attachLiquid(element, "scroll-area", { fill: FILL });
+      const swell = liquid.instance as Swell;
+      await scrollTo(target, 0.5);
+      expectClose(swell.progress, 0.5, 0.01, "スクロールした位置");
+      liquid.update({ value: 0.6 });
+      await scrollTo(target, 0.2);
+      expectClose(swell.progress, 0.6, 0.001, "値を渡したあと");
+      const canvas = getCanvas().getBoundingClientRect();
+      expectClose(canvas.top, element.getBoundingClientRect().top, 0.6, "Canvasの上端");
+      // 1回だけ動かす操作は，最後に渡した値に戻せる．
+      liquid.trigger(0.9);
+      await waitUntilIdle();
+      liquid.clear();
+      await waitUntilIdle();
+      expectClose(swell.progress, 0.6, 0.001, "元に戻したあと");
+      liquid.update({ value: undefined });
+      await waitUntilIdle();
+      expectClose(swell.progress, 0.2, 0.01, "値をなくしたあと");
+      await scrollTo(target, 0.8);
+      expectClose(swell.progress, 0.8, 0.01, "再びスクロールした位置");
+      liquid.trigger(0.1);
+      await waitUntilIdle();
+      liquid.clear();
+      await waitUntilIdle();
+      expectClose(swell.progress, 0.8, 0.01, "今のスクロール位置へ戻したあと");
+      liquid.dispose();
+    }
+  } finally {
+    window.scrollTo(0, 0);
+    document.body.style.height = "";
+  }
+});
+
+test("スクロールする要素に最初から値を渡しても，液面が見えている範囲に残る", async () => {
+  const scroller = createBox(BOX);
+  scroller.innerHTML = '<div style="height:600px"></div>';
+  const liquid = attachLiquid(scroller, "scroll-area", { fill: FILL, value: 0.4 });
+  scroller.scrollTop = 200;
+  await waitFrames(3);
+  const canvas = getCanvas().getBoundingClientRect();
+  expectClose(canvas.top, scroller.getBoundingClientRect().top, 0.6, "Canvasの上端");
+  expectClose((liquid.instance as Swell).progress, 0.4, 0.001, "割合");
+  liquid.dispose();
 });
 
 test("境目は，近くをつかんだときだけ引くとたわみ，要素の外で離しても戻る", async () => {
