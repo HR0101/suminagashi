@@ -157,7 +157,7 @@ interface TubeState {
 }
 
 interface BridgeEdge extends TubeState {
-  readonly id: string;
+  id: string;
   to: HTMLElement;
   toPort: BridgePort | undefined;
   readonly progress: SpringValue;
@@ -803,12 +803,15 @@ export class Bridge {
       const match = previous.find(
         (candidate) => !reused.has(candidate) && candidate.from === from && candidate.to === to,
       );
+      const id = `step-${index}`;
       if (match) {
         reused.add(match);
+        // 前に項目が増減すると番号がずれるため，使い回す糸の名前も付け直す．
+        match.id = id;
         this.#updateEdge(match, { from, to }, 1, immediate);
         nextEdges.push(match);
       } else {
-        nextEdges.push(this.#createEdge(`step-${index}`, from, to, { immediate }, 1));
+        nextEdges.push(this.#createEdge(id, from, to, { immediate }, 1));
       }
     }
     for (let index = 0; index < previous.length; index++) {

@@ -38,6 +38,7 @@ const DEFAULT_RELEASE = 7;
 const DEFAULT_NOISE_GATE = 0.015;
 const DEFAULT_AMPLITUDE = 0.8;
 const SETTLE_EPSILON = 0.001;
+const DEFAULT_PUSH = 0.5;
 
 /**
  * 数値の列を，target の長さに合わせて読み直す．新しい配列は作らない．
@@ -58,7 +59,8 @@ export function resampleIntoBuffer(
   }
 
   for (let i = 0; i < targetLen; i++) {
-    const srcPos = sourceLen === 1 ? 0 : (i / (targetLen - 1)) * (sourceLen - 1);
+    // 読み直した先が1つだけのときは，先頭の値を使う．
+    const srcPos = targetLen === 1 ? 0 : (i / (targetLen - 1)) * (sourceLen - 1);
     const low = Math.floor(srcPos);
     const high = Math.min(sourceLen - 1, low + 1);
     const t = srcPos - low;
@@ -107,8 +109,9 @@ export class Crest {
   readonly #stage: InkStage;
   readonly #current: Float32Array;
   readonly #target: Float32Array;
-  #style: CrestStyle;
-  #fill: string;
+  #options: CrestOptions = {};
+  #style: CrestStyle = "ribbon";
+  #fill = DEFAULT_FILL;
   #attack = DEFAULT_ATTACK;
   #release = DEFAULT_RELEASE;
   #noiseGate = DEFAULT_NOISE_GATE;
@@ -116,10 +119,8 @@ export class Crest {
   #isSettled = true;
 
   constructor(container: HTMLElement, options: CrestOptions = {}) {
-    this.#style = options.style ?? "ribbon";
-    this.#fill = options.fill ?? DEFAULT_FILL;
-    this.#applyResponse(options);
-    const bands = clampFinite(options.bands ?? DEFAULT_BANDS, MIN_BANDS, MAX_BANDS, DEFAULT_BANDS);
+    this.#applyLook(options);
+    const bands = clampFinite(options.bands, MIN_BANDS, MAX_BANDS, DEFAULT_BANDS);
     this.#current = new Float32Array(Math.round(bands));
     this.#target = new Float32Array(Math.round(bands));
     this.#stage = new InkStage(container, {
@@ -136,12 +137,18 @@ export class Crest {
 
   /** 値の列（それぞれ0〜1）を渡す．長さは bands と違ってもよい． */
   setValues(values: ArrayLike<number>): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     resampleIntoBuffer(values, this.#target, this.#noiseGate);
     this.#follow();
   }
 
   /** 1つの値（0〜1）を，中央が高い山の形で表す． */
   setLevel(level: number): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     const clamped = clampFinite(level, 0, 1, 0);
     const gated = clamped < this.#noiseGate ? 0 : clamped;
     const last = this.#target.length - 1;
@@ -151,17 +158,33 @@ export class Crest {
     this.#follow();
   }
 
+  /** 渡されている値を変えずに，いったん下げてから元の高さへ戻す．strength は下げる割合（0〜1）． */
+  push(strength = DEFAULT_PUSH): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
+    const kept = 1 - clampFinite(strength, 0, 1, DEFAULT_PUSH);
+    this.#current.forEach((value, index) => {
+      this.#current[index] = value * kept;
+    });
+    this.#follow();
+  }
+
   /** すべての値を0に戻す． */
   clear(): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#target.fill(0);
     this.#follow();
   }
 
-  /** 見た目や速さを変える．省いた項目は今の値のまま残る． */
+  /** 見た目や速さを変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
   configure(options: Omit<CrestOptions, "bands">): void {
-    this.#style = options.style ?? this.#style;
-    this.#fill = options.fill ?? this.#fill;
-    this.#applyResponse(options);
+    if (this.#stage.isDisposed) {
+      return;
+    }
+    this.#applyLook(options);
     this.#stage.update();
   }
 
@@ -179,11 +202,15 @@ export class Crest {
     this.#stage.dispose();
   }
 
-  #applyResponse({ attack, release, noiseGate, amplitude }: CrestOptions): void {
-    this.#attack = clampFinite(attack ?? this.#attack, 1, 200, this.#attack);
-    this.#release = clampFinite(release ?? this.#release, 0.5, 100, this.#release);
-    this.#noiseGate = clampFinite(noiseGate ?? this.#noiseGate, 0, 0.5, this.#noiseGate);
-    this.#amplitude = clampFinite(amplitude ?? this.#amplitude, 0.1, 0.95, this.#amplitude);
+  #applyLook(changes: CrestOptions): void {
+    this.#options = { ...this.#options, ...changes };
+    const { style, fill, attack, release, noiseGate, amplitude } = this.#options;
+    this.#style = style ?? "ribbon";
+    this.#fill = fill ?? DEFAULT_FILL;
+    this.#attack = clampFinite(attack, 1, 200, DEFAULT_ATTACK);
+    this.#release = clampFinite(release, 0.5, 100, DEFAULT_RELEASE);
+    this.#noiseGate = clampFinite(noiseGate, 0, 0.5, DEFAULT_NOISE_GATE);
+    this.#amplitude = clampFinite(amplitude, 0.1, 0.95, DEFAULT_AMPLITUDE);
   }
 
   #follow(): void {

@@ -400,7 +400,7 @@ const swell = createSwell(readerHeader, { style: "meniscus", edge: "bottom", sou
 | `style`，`edge`，`axis`，`source`，`progress`，`layers` | `"divider"`（既定）／`"meniscus"`／`"marble"`／`"overscroll"`，基準辺，軸，スクロール源，進捗（`0..1`），層数（`1..6`） |
 | `fill`，`amplitude`，`tension`，`meniscus`，`warp`，`sway`，`sensitivity` | 単色または層配列の塗り，波高（既定 `16`），張り（既定 `0.5`），メニスカス，位相歪み，環境揺らぎ（既定 `0`），感度（既定 `1`） |
 | `to(progress)`，`set(progress)`，`scroll(deltaPx, progress?)` | 境界・進捗を目標へ追従／即時設定／スクロール入力します |
-| `setSource(source)` | 合わせるスクロールをあとから替えます．`null` を渡すと，スクロールに反応しなくなります |
+| `setSource(source?)` | 合わせるスクロールをあとから替えます．`null` を渡すと反応しなくなり，省くとスタイルごとの既定の対象に戻ります |
 | `pull(amountPx, place?)`，`release()`，`push(strength?, place?)` | オーバースクロールの引張り・離脱復帰・局所波インパルスを与えます |
 | `configure(settings)`，`refresh()`，`onUpdate(listener)`，`dispose()` | 設定更新・再計測・状態購読・解放を行います（`progress`・`overscroll` 参照可） |
 
@@ -446,7 +446,7 @@ bleed.reveal();
 | `thicknessRatio`，`roughness`，`progress`，`spring` | 線の太さ（行の高さに対する割合），縁の揺らぎ（px），最初の進捗，ばねの設定です |
 | `reveal()`，`clear()`，`setProgress(progress)` | 最後まで滲ませる，引く，途中まで滲ませる（`0..1`）操作です |
 | `refreshRects()` | 要素の大きさが変わらずに文章だけが変わったときに，行を測り直します |
-| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更（省いた項目は残り，`undefined` を渡した項目は既定に戻る），今の状態の取得，片付けを行います |
 
 ## 墨で覆う・現す（Blot）
 
@@ -467,7 +467,7 @@ blot.spread({ x: 0.2, y: 0.8 });
 | `layer` | `"front"` は中身の手前，`"back"` は背景に描きます．既定は `"front"` で，`"stamp"` だけは `"back"` です |
 | `fill`，`reveal`，`origin`，`irregularity`，`progress`，`spring` | 色，現す向きにするか，広がり始める位置（`0..1`），輪郭の揺らぎ（既定 `0.08`），最初の進捗，ばねの設定です |
 | `spread(origin?)`，`retract(origin?)`，`setProgress(progress)`，`setOrigin(origin)` | 広げる，縮める，途中まで広げる，起点を変える操作です |
-| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更（省いた項目は残り，`undefined` を渡した項目は既定に戻る），今の状態の取得，片付けを行います |
 
 ## 値の列を波形で描く（Crest）
 
@@ -487,7 +487,8 @@ crest.setValues([0.2, 0.8, 0.5]);
 | `style`，`fill`，`bands` | `"ribbon"`（既定）／`"bars"`／`"mirror"`，色，横に並べる数（`3..256`，既定 `24`）です |
 | `attack`，`release`，`noiseGate`，`amplitude` | 上がる速さと下がる速さ，`0` とみなす大きさ，高さに対する波の大きさです |
 | `setValues(values)`，`setLevel(level)`，`clear()` | 値の列を渡す，1つの値を山の形で表す，`0` に戻す操作です |
-| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+| `push(strength?)` | 渡した値を変えずに，いったん下げてから元の高さへ戻します．`strength` は下げる割合（`0..1`，既定 `0.5`）です |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更（省いた項目は残り，`undefined` を渡した項目は既定に戻る），今の状態の取得，片付けを行います |
 
 ## 引くとたわむ境目を描く（Seam）
 
@@ -509,7 +510,7 @@ seam.release();
 | `ratio`，`maxDeflection`，`spread`，`spring` | 最初の位置（`0.05..0.95`），たわみの上限（既定 `28` px），たわむ範囲の広さ，ばねの設定です |
 | `setRatio(ratio, focus?)` | 位置を変えます．動いている間だけたわみます |
 | `pull(px, focus?)`，`release()`，`push(strength?, focus?)` | 引いたまま保つ，離して戻す，軽くはじいて震わせる操作です |
-| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更（省いた項目は残り，`undefined` を渡した項目は既定に戻る），今の状態の取得，片付けを行います |
 
 ## 対象に注目させる（Well）
 
@@ -530,7 +531,7 @@ well.focusElement(saveButton);
 | `open`，`spring` | 最初から開いておくかどうかと，ばねの設定です |
 | `focusElement(element)`，`focusRect(rect)` | 要素か，要素の中の範囲に注目させます |
 | `open()`，`cover()`，`clear()` | 最後に注目した範囲のまま開く，全体を覆う，閉じる操作です |
-| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更（省いた項目は残り，`undefined` を渡した項目は既定に戻る），今の状態の取得，片付けを行います |
 
 ## 位置を点で示す（Lens）
 
@@ -550,7 +551,8 @@ lens.setActive(2);
 | `style`，`fill`，`count`，`activeIndex` | 選択の印のない `"dock"`（既定），選ばれた点を濃くする `"pips"`，印が伸びて移る `"worm"`，色，点の数，最初の位置です |
 | `magnification`，`sigma`，`baseRadius`，`spring` | 拡大の倍率（既定 `1.65`），拡大が及ぶ広さ，点の半径（既定 `7` px），ばねの設定です |
 | `setActive(index)`，`setFocus(index \| null)` | 選ばれている位置を変える，指定した点の周りを拡大する操作です．どちらも小数を渡せます |
-| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+| `push(strength?)` | 位置を変えずに1回だけ動かします．`"dock"` では拡大し，ほかでは横に揺れます |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更（省いた項目は残り，`undefined` を渡した項目は既定に戻る），今の状態の取得，片付けを行います |
 
 ## 小さなグラフを描く（Weir）
 
@@ -569,8 +571,8 @@ weir.setValues([82, 34, 91]);
 | --- | --- |
 | `style`，`fill`，`values` | `"bars"`（既定）／`"sparkline"`／先頭の値だけを表す `"arc"`，色，値の列（128個まで）です |
 | `maxValue`，`clampOvershoot`，`spring` | 満杯とみなす値（既定は列の中の最大値），範囲に収めるかどうか（既定 `true`），ばねの設定です |
-| `setValues(values)` | 値の列を変えます．空の配列を渡すと消えます |
-| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+| `setValues(values)`，`push(strength?)` | 値の列を変える（空の配列を渡すと消える），値を変えずに1回だけ揺らす操作です |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更（省いた項目は残り，`undefined` を渡した項目は既定に戻る），今の状態の取得，片付けを行います |
 
 ## 雫を落とす（Drip）
 
@@ -588,7 +590,7 @@ drip.drop();
 | `style` | 落ちて広がる `"hang"`（既定），上端の水滴からちぎれて落ちる `"badge"`，跡が輪になる `"trace"`，点だけを使う `"typing"` です |
 | `fill`，`radius`，`gravity`，`traceDuration` | 色，雫の半径（既定 `7` px），落ちる加速度，跡が消えるまでの秒数（既定 `2.2`）です |
 | `drop(x?)`，`setTyping(isTyping)`，`clear()` | 横の位置（`0..1`）から落とす，入力中の点を出すか消すか，すべて消す操作です．雫は同時に8滴までです |
-| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更（省いた項目は残り，`undefined` を渡した項目は既定に戻る），今の状態の取得，片付けを行います |
 
 ## 名前を指定して付ける（Recipes）
 
@@ -618,6 +620,7 @@ usage.update({ value: 45 });
 | Swirl | 不要（進捗を示すときは `value`） | 待機中を示す動きを続けます |
 | Swell | 不要（要素自身か，囲む要素か，ページのスクロールに合わせて動く） | 進捗を自分で決めるときは `value` を渡します．`update({ value: undefined })` でスクロールに戻ります |
 | Drip | 不要（`value` を渡すと，その横の位置に落ちる） | 押すたびに落ちます．`style: "typing"` では，`value` が `0.5` 以上のときに入力中の点を出します |
+| Bleed | 不要（黒塗りの `style: "redact"` では `value: 1`） | ポインタを重ねている間だけ滲みます．`"redact"` は，重ねている間だけ黒塗りが外れます |
 | そのほか | 不要 | 押す，ポインタを重ねる，入力欄を選ぶ，境目を引くなどの操作に反応します |
 
 表28：`attachLiquid` の設定と，戻り値の機能
@@ -628,8 +631,8 @@ usage.update({ value: 45 });
 | `values`，`items` | 値の列と，項目の一覧です |
 | `pattern`，`style`，`fill` | 名前から選ばずにパターンを指定する設定と，スタイル，色です |
 | `autoBind` | `false` にすると，操作に反応しなくなります．既定は `true` です |
-| `trigger(value?)` | 1回動かします．データを表す型で値を省くと，値を変えずに揺らします |
-| `update(changes)`，`clear()` | `value`，`values`，`max`，`items` を変える操作と，最後に渡した状態へ戻す操作です |
+| `trigger(value?)` | 1回動かします．データを表す型で値を省くと，値を変えずに揺らします．Fluid と Flow は，値を省くと位置を測り直すだけです |
+| `update(changes)`，`clear()` | `value`，`values`，`max`，`items` を変える操作と，最後に渡した状態へ戻す操作です．`values` は `value` より優先しますが，`value` だけを渡すと，その値に替わります |
 | `instance`，`dispose()` | パターン固有の操作をするための本体と，片付けです |
 
 HTMLの属性だけでも付けられます．`attachLiquidAll()` が，`data-suminagashi` を持つ要素をまとめて探します．
@@ -639,9 +642,9 @@ HTMLの属性だけでも付けられます．`attachLiquidAll()` が，`data-su
 <div data-suminagashi="sparkline-chart" data-suminagashi-values="3, 5, 4"></div>
 ```
 
-使える属性は `-items`，`-value`，`-values`，`-max`，`-pattern`，`-style`，`-fill` です．
+使える属性は `-items`，`-value`，`-values`，`-max`，`-pattern`，`-style`，`-fill` です．空の属性は，省いたときと同じに扱います．サーバー側のように画面のない環境で呼んでも，何もせずに終わります．
 
-- **読み込むサイズ**：名前に合わせて選べるよう，21種類すべてを読み込みます（圧縮後で約59KB）．使うパターンが決まっている場合は，`suminagashi/ripple` などを直接使うと小さく済みます．
+- **読み込むサイズ**：名前に合わせて選べるよう，21種類すべてを読み込みます（圧縮後で約61KB）．使うパターンが決まっている場合は，`suminagashi/ripple` などを直接使うと小さく済みます．
 - **`<input>` や `<img>`**：中に描けないため，囲む要素に付けてください．
 - **境目（Seam）の位置**：引いてもたわむだけで，位置は変わりません．位置を変えるときは `update({ value })` を呼んでください．
 
@@ -682,27 +685,27 @@ function Stage() {
 | `useDrag(ref, options)` | ドラッグできるようにします．`bounds` には ref も渡せます |
 | `useFluid(ref, options)` | ref が指す要素の背面に液体を描きます |
 | `useTide(ref, values, options)` | ref が指す要素の背面に境界線を描きます．戻り値の `current` から `push` を呼べます |
-| `useFluidShape(fluid, ref, options)` | 要素を液体に加えます．`bondTo` には ref の一覧を渡します |
+| `useFluidShape(fluid, ref, options)` | 要素を液体に加えます．`bondTo` には ref の一覧を渡します．`fluid` を替えると，新しい液体に移します |
 | `useFlow(containerRef, activeRef, options)` | 選択要素間を流れる液体インジケータを描きます |
 | `useRipple(ref, options)` | タップやクリックに反応して広がる有機的な波紋を描きます |
-| `useVeil(ref, progress, options)` | 任意の 4 辺からたわみ・せり出しを行う液体膜を描きます |
+| `useVeil(ref, progress, options)` | 任意の 4 辺からたわみ・せり出しを行う液体膜を描きます．`edge` を変えると作り直します |
 | `useSwirl(ref, options)` | ローダー・進捗リング・オーブ・スケルトンシマーを描きます |
 | `useBead(ref, value, options)` | トグルや 1D トラックの水玉・メニスカスを描き，`value` の変化へ追従します |
 | `useWake(ref, options)` | ポインタへ追従する墨跡リボンまたはマグネットスポットを描きます |
 | `useBrim(ref, options)` | 角丸の外周に沿うフォーカスリングやホバー発光を描きます |
 | `usePlume(ref, isOpen, options)` | 吹き出し首・湧き出し分離のオーバーレイを描きます．`panel`/`anchor` に ref も渡せます |
 | `useBridge(ref, options)` | ステッパーやノード間を結ぶ毛管液橋を描きます．`steps`/`edges` に ref を渡せます |
-| `useSwell(ref, options)` | スクロール連動の波形区切り・メニスカス・マーブル・過引張り液面を描きます．`source` に ref も渡せます |
+| `useSwell(ref, options)` | スクロール連動の波形区切り・メニスカス・マーブル・過引張り液面を描きます．`source` に ref も渡せ，途中で替えられます |
 | `useSplash(ref, options)` | クリックやドロップ吸引着水に反応する粘性飛沫を描きます |
-| `useBleed(ref, options)`，`useBlot(ref, options)` | `progress` が変わると，文章の滲みや，覆う墨が続けて動きます |
-| `useCrest(ref, options)` | 波形を描きます．値は，戻り値の `current` から `setValues` で渡します |
+| `useBleed(ref, options)`，`useBlot(ref, options)` | `progress` が変わると，文章の滲みや，覆う墨が続けて動きます．`useBleed` の `target` には ref も渡せ，替えると作り直します |
+| `useCrest(ref, options)` | 波形を描きます．値は，戻り値の `current` から `setValues` で渡します．`bands` を変えると作り直すため，値も渡し直します |
 | `useSeam(ref, options)`，`useLens(ref, options)` | `ratio` や `activeIndex` が変わると，境目や点が動きます |
 | `useWell(ref, options)` | `open` が `true` の間，`target` の要素（ref も可）に注目させます．`target` を省くと全体を覆います |
 | `useWeir(ref, options)` | `values` や `maxValue` が変わると，グラフが動きます |
 | `useDrip(ref, options)` | 雫を描きます．戻り値の `current` から `drop` を呼びます |
 | `useLiquid(ref, design, options)` | 名前を指定して付けます．`value`，`values`，`max`，`items` が変わると続けて動き，それ以外が変わると付け直します |
 
-`useBleed` から `useLiquid` までは，渡した値が前回から変わったときだけ反映します．戻り値から直接動かした状態は，再レンダリングでは戻りません．
+`useTide`，`useVeil` と，`useBleed` から `useLiquid` までは，渡した値が前回から変わったときだけ反映します．戻り値から直接動かした状態は，再レンダリングでは戻りません．`useBleed` から `useDrip` までは，渡すのをやめた設定が既定に戻ります．
 
 Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](docs/frameworks.md) を参照してください．
 

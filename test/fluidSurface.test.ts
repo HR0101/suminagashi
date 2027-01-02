@@ -11,7 +11,7 @@ interface ClearRectCall {
   height: number;
 }
 
-function createMockCanvas(): {
+function createMockCanvas({ onPoint }: { onPoint?: (x: number, y: number) => void } = {}): {
   canvas: HTMLCanvasElement;
   clearCalls: ClearRectCall[];
   transforms: number[][];
@@ -34,9 +34,15 @@ function createMockCanvas(): {
       transforms.push(args);
     },
     beginPath(): void {},
-    moveTo(): void {},
-    lineTo(): void {},
-    bezierCurveTo(): void {},
+    moveTo(x: number, y: number): void {
+      onPoint?.(x, y);
+    },
+    lineTo(x: number, y: number): void {
+      onPoint?.(x, y);
+    },
+    bezierCurveTo(...values: number[]): void {
+      onPoint?.(values[4]!, values[5]!);
+    },
     closePath(): void {},
     fill(): void {
       state.fillCount++;
@@ -307,4 +313,112 @@ test("描き方を任せた場合は，次の描画で全面を消す", () => {
   const cleared = clearCalls[0]!;
   assert.ok(cleared.x <= 0 && cleared.y <= 0);
   assert.ok(cleared.x + cleared.width >= 400 && cleared.y + cleared.height >= 300);
+});
+
+test("通知の中で図形を外すと，その図形の糸は進まず，通知も来ない", () => {
+  const { canvas } = createMockCanvas();
+  const merged: string[] = [];
+  const names = new Map<FluidShape, string>();
+  const shapes = ["A", "B", "C"].map((name, index) => {
+    const shape = shapeAt(100 + index * 300, 100);
+    names.set(shape, name);
+    return shape;
+  });
+  const [a, b, c] = shapes as [FluidShape, FluidShape, FluidShape];
+  for (const method of ["step", "settle"] as const) {
+    merged.length = 0;
+    const surface = new FluidSurface(canvas, {
+      mergeDistance: 24,
+      respectReducedMotion: false,
+      onMerge: (shapeA, shapeB) => {
+        merged.push(`${names.get(shapeA)}-${names.get(shapeB)}`);
+        surface.removeShape(c);
+      },
+    });
+    [a.centerX, b.centerX, c.centerX] = [100, 400, 700];
+    for (const shape of shapes) {
+      surface.addShape(shape);
+    }
+    surface.settle();
+    [b.centerX, c.centerX] = [175, 250];
+    if (method === "step") {
+      surface.step(1 / 60);
+    } else {
+      surface.settle();
+    }
+    assert.deepEqual(merged, ["A-B"], method);
+    assert.equal(surface.hasShape(c), false);
+  }
+});
+
+test("通知の中で結んだ糸も，同じフレームでつながる", () => {
+  const { canvas } = createMockCanvas();
+  const a = shapeAt(100, 100);
+  const b = shapeAt(400, 100);
+  const c = shapeAt(250, 100);
+  const surface = new FluidSurface(canvas, {
+    mergeDistance: 24,
+    respectReducedMotion: false,
+    onMerge: (shapeA, shapeB) => {
+      if (shapeA === a && shapeB === b) {
+        surface.bond(b, c);
+      }
+    },
+  });
+  surface.addShape(a, []);
+  surface.addShape(b, [a]);
+  surface.addShape(c, []);
+  surface.settle();
+  b.centerX = 175;
+  surface.step(1 / 60);
+  assert.equal(surface.isBonded(a, b), true);
+  assert.equal(surface.isBonded(b, c), true);
+});
+
+test("切れた直後の縮んでいく糸を，途中で切り取らずに描く", () => {
+  const points: number[] = [];
+  const { canvas } = createMockCanvas({
+    onPoint: (x) => points.push(x),
+  });
+  const surface = new FluidSurface(canvas, {
+    mergeDistance: 24,
+    stretch: 4,
+    respectReducedMotion: false,
+  });
+  const a = shapeAt(100, 100);
+  const b = shapeAt(170, 100);
+  surface.resize(600, 200, 1);
+  surface.addShape(a);
+  surface.addShape(b);
+  surface.settle();
+  // 切れる間隔（96px）のすぐ手前まで伸ばしてから，少しだけ超えさせる．
+  b.centerX = 255;
+  surface.step(1 / 60);
+  assert.equal(surface.isBonded(a, b), true);
+  b.centerX = 257;
+  surface.step(1 / 60);
+  assert.equal(surface.isBonded(a, b), false);
+  surface.draw();
+  const middle = (a.centerX + b.centerX) / 2;
+  const tip = Math.max(...points.filter((x) => x < middle));
+  // 1フレームでは，糸の先端は図形どうしの中ほどの近くに残っている．
+  assert.ok(tip > middle - 12, `糸の先端: ${tip}（中ほど ${middle}）`);
+});
+
+test("図形が遠くへ飛んでも，切れた糸が切れる長さより長く伸びない", () => {
+  const points: number[] = [];
+  const { canvas } = createMockCanvas({ onPoint: (x) => points.push(x) });
+  const surface = new FluidSurface(canvas, { mergeDistance: 24, respectReducedMotion: false });
+  const a = shapeAt(100, 100);
+  const b = shapeAt(170, 100);
+  surface.resize(1600, 200, 1);
+  surface.addShape(a);
+  surface.addShape(b);
+  surface.settle();
+  b.centerX = 1400;
+  surface.step(1 / 60);
+  surface.draw();
+  const tearDistance = 24 * 2.8;
+  const tip = Math.max(...points.filter((x) => x < 700));
+  assert.ok(tip < a.centerX + a.halfWidth + tearDistance, `糸の先端: ${tip}`);
 });

@@ -84,6 +84,11 @@ export interface SwellHookOptions extends Omit<SwellOptions, "source"> {
   source?: SwellSource | ElementRef | undefined;
 }
 
+export interface BleedHookOptions extends Omit<BleedOptions, "target"> {
+  /** 文章を探す範囲の要素またはその ref．省くと ref が指す要素の全体．替えると作り直す． */
+  target?: HTMLElement | ElementRef | null | undefined;
+}
+
 export interface WellHookOptions extends WellOptions {
   /** open が true の間，注目させる要素またはその ref．省くと全体を覆う． */
   target?: HTMLElement | ElementRef | null | undefined;
@@ -99,20 +104,22 @@ const useBrowserLayoutEffect = typeof document === "undefined" ? useEffect : use
 
 /**
  * ref が指す要素ごとに1回だけ attach を呼び，要素が替わるか画面から消えたら後始末をする．
- * 再レンダリングでは，identity が変わらない限り作り直さない．
+ * 再レンダリングでは，readIdentity の返す値が変わらない限り作り直さない．
+ * ref の中身はレンダリングのあとに決まるため，値ではなく，読むための関数を受け取る．
  */
 function useAttachment<Handle extends { dispose(): void }>(
   ref: ElementRef,
   attach: (element: HTMLElement) => Handle,
-  identity = "",
+  readIdentity: () => unknown = () => null,
 ): RefObject<Handle | null> {
   const attachedElement = useRef<HTMLElement | null>(null);
-  const attachedIdentity = useRef(identity);
+  const attachedIdentity = useRef<unknown>(null);
   const handle = useRef<Handle | null>(null);
 
   useBrowserLayoutEffect(() => {
     const element = ref.current;
-    if (element !== attachedElement.current || identity !== attachedIdentity.current) {
+    const identity = readIdentity();
+    if (element !== attachedElement.current || !Object.is(identity, attachedIdentity.current)) {
       handle.current?.dispose();
       handle.current = element && attach(element);
       attachedElement.current = element;
@@ -149,7 +156,7 @@ export function useMotion(
 
   useBrowserLayoutEffect(() => {
     const names = Object.keys(values) as MotionChannel[];
-    const changed = names.filter((name) => values[name] !== requested.current[name]);
+    const changed = names.filter((name) => !Object.is(values[name], requested.current[name]));
     requested.current = values;
     motion.current?.configure(options);
     if (changed.length > 0) {
@@ -245,20 +252,24 @@ export function useFluid(
   return fluid;
 }
 
-/** 要素を液体に加える．options は，要素を加えるときの値だけが使われる． */
+/** 要素を液体に加える．options は，要素を加えるときの値だけが使われ，fluid が替わると移し替える． */
 export function useFluidShape(
   fluid: Fluid,
   ref: ElementRef,
   { radius, bondTo }: FluidShapeHookOptions = {},
 ): void {
-  useAttachment(ref, (element) => {
-    fluid.add(element, {
-      ...(radius !== undefined && { radius }),
-      // 相手の要素がまだ用意されていないことがあるため，実際に結ぶときに読む．
-      ...(bondTo && { bondTo: () => bondTo.map((partner) => partner.current) }),
-    });
-    return { dispose: () => fluid.remove(element) };
-  });
+  useAttachment(
+    ref,
+    (element) => {
+      fluid.add(element, {
+        ...(radius !== undefined && { radius }),
+        // 相手の要素がまだ用意されていないことがあるため，実際に結ぶときに読む．
+        ...(bondTo && { bondTo: () => bondTo.map((partner) => partner.current) }),
+      });
+      return { dispose: () => fluid.remove(element) };
+    },
+    () => fluid,
+  );
 }
 
 /**
@@ -270,16 +281,19 @@ export function useTide(
   values: readonly number[],
   { colors, axis, sway = 0 }: Omit<TideOptions, "values">,
 ): RefObject<Tide | null> {
-  const tide = useAttachment(ref, (element) =>
-    createTide(element, { colors, values, axis, sway }),
+  return useConfigured(
+    ref,
+    { colors, values, sway },
+    (element) => createTide(element, { colors, values, axis, sway }),
+    (tide, previous) => {
+      if (!isSameList(colors, previous.colors) || !Object.is(sway, previous.sway)) {
+        tide.configure({ colors, sway });
+      }
+      if (!isSameList(values, previous.values)) {
+        tide.to(values);
+      }
+    },
   );
-
-  useBrowserLayoutEffect(() => {
-    tide.current?.configure({ colors, sway });
-    // 前回と同じ値なら境界線は動かないため，変わったかどうかを調べる必要はない．
-    tide.current?.to(values);
-  });
-  return tide;
 }
 
 /**
@@ -316,12 +330,18 @@ export function useFlow(
     renderPath,
     respectReducedMotion,
   };
-  const flow = useAttachment(containerRef, (element) => createFlow(element, resolved));
-
-  useBrowserLayoutEffect(() => {
-    flow.current?.configure(resolved);
-    flow.current?.select(activeRef?.current ?? null);
-  });
+  const flow = useConfigured(
+    containerRef,
+    resolved,
+    (element) => createFlow(element, resolved),
+    (instance, previous) => {
+      if (!isSameOptions(resolved, previous)) {
+        instance.configure(resolved);
+      }
+      // 再レンダリングで位置だけが変わることもあるため，同じ要素でも渡して測り直す．
+      instance.select(activeRef?.current ?? null);
+    },
+  );
   return flow;
 }
 
@@ -363,7 +383,7 @@ export function useRipple(
 }
 
 /**
- * ref が指す要素の任意の辺からたわみ・せり出しを行う液体膜を描く．
+ * ref が指す要素の任意の辺からたわみ・せり出しを行う液体膜を描く．edge を変えると作り直す．
  */
 export function useVeil(
   ref: ElementRef,
@@ -371,15 +391,22 @@ export function useVeil(
   options: Omit<VeilOptions, "progress"> = {},
 ): RefObject<Veil | null> {
   const { edge, fill, tension, response, dampingRatio, respectReducedMotion } = options;
-  const veil = useAttachment(ref, (element) =>
-    createVeil(element, { edge, fill, tension, response, dampingRatio, respectReducedMotion, progress }),
+  const settings = { fill, tension, response, dampingRatio, respectReducedMotion };
+  return useConfigured(
+    ref,
+    { settings, progress },
+    (element) => createVeil(element, { ...settings, edge, progress }),
+    (veil, previous) => {
+      if (!isSameOptions(settings, previous.settings)) {
+        veil.configure(settings);
+      }
+      // open などで動かした状態を，再レンダリングで戻さない．
+      if (!Object.is(progress, previous.progress)) {
+        veil.to(progress);
+      }
+    },
+    () => edge,
   );
-
-  useBrowserLayoutEffect(() => {
-    veil.current?.configure({ fill, tension, response, dampingRatio, respectReducedMotion });
-    veil.current?.to(progress);
-  });
-  return veil;
 }
 
 /**
@@ -430,8 +457,8 @@ export function useSwirl(
       wobble,
       response,
       respectReducedMotion,
-      ...(active !== appliedActive.current && { active }),
-      ...(progress !== appliedProgress.current && { progress }),
+      ...(!Object.is(active, appliedActive.current) && { active }),
+      ...(!Object.is(progress, appliedProgress.current) && { progress }),
     };
     appliedActive.current = active;
     appliedProgress.current = progress;
@@ -714,19 +741,6 @@ function resolveBridgeEdges(
   return resolved;
 }
 
-function sameBridgeSteps(
-  a: readonly HTMLElement[] | undefined,
-  b: readonly HTMLElement[] | undefined,
-): boolean {
-  if (a === b) {
-    return true;
-  }
-  if (!a || !b || a.length !== b.length) {
-    return false;
-  }
-  return a.every((element, index) => element === b[index]);
-}
-
 function sameBridgeEdges(
   a: readonly BridgeEdgeSpec[] | undefined,
   b: readonly BridgeEdgeSpec[] | undefined,
@@ -814,11 +828,14 @@ export function useBridge(
     }
     instance.configure(settings);
     const nextSteps = resolveBridgeSteps(steps);
-    if (!sameBridgeSteps(appliedSteps.current, nextSteps)) {
+    let isStepLimited = false;
+    if (!isSameList(appliedSteps.current, nextSteps)) {
+      // 手順が足りずに手前で止まっていた位置は，手順が変わったら合わせ直す．
+      isStepLimited = (step ?? 0) > (appliedSteps.current?.length ?? 0) - 1;
       appliedSteps.current = nextSteps;
       instance.setSteps(nextSteps ?? []);
     }
-    if (step !== appliedStep.current) {
+    if (isStepLimited || !Object.is(step, appliedStep.current)) {
       appliedStep.current = step;
       if (step !== undefined) {
         instance.toStep(step);
@@ -835,7 +852,7 @@ export function useBridge(
 
 /**
  * ref が指す要素の背面に，スクロール連動の波形区切り・メニスカス・墨流し・オーバースクロール液面を描く．
- * style・edge・axis・source・layers は初回マウント時の値が使われ，progress 変更時は滑らかに追従する．
+ * style・edge・axis・layers は初回マウント時の値が使われ，progress と source の変更には続けて追従する．
  */
 export function useSwell(
   ref: ElementRef,
@@ -872,16 +889,18 @@ export function useSwell(
     respectReducedMotion,
   };
   const appliedProgress = useRef(progress);
+  const appliedSource = useRef<SwellSource | undefined>(undefined);
+  const readSource = (): SwellSource | undefined => (isRef(source) ? source.current : source);
   const swell = useAttachment(ref, (element) => {
-    const resolvedSource: SwellSource | undefined =
-      source === undefined ? undefined : isRef(source) ? source.current : source;
+    const resolvedSource = readSource();
     appliedProgress.current = progress;
+    appliedSource.current = resolvedSource;
     return createSwell(element, {
       ...settings,
       style,
       edge,
       axis,
-      ...(resolvedSource !== undefined && { source: resolvedSource }),
+      source: resolvedSource,
       progress,
       layers,
     });
@@ -893,11 +912,19 @@ export function useSwell(
       return;
     }
     instance.configure(settings);
-    if (progress !== appliedProgress.current) {
+    if (!Object.is(progress, appliedProgress.current)) {
       appliedProgress.current = progress;
       if (progress !== undefined) {
         instance.to(progress);
       }
+    }
+  });
+  // 囲む要素の ref は，この部品の準備が終わったあとに決まるため，すべての準備を待ってから読み直す．
+  useEffect(() => {
+    const resolvedSource = readSource();
+    if (swell.current && resolvedSource !== appliedSource.current) {
+      appliedSource.current = resolvedSource;
+      swell.current.setSource(resolvedSource);
     }
   });
   return swell;
@@ -945,26 +972,41 @@ export function useSplash(
 /**
  * useAttachment に加えて，再レンダリングのたびに update を呼ぶ．
  * previous は前回の options で，付けた直後は今の options と同じになる．
+ * changes は options に，前回だけ渡された項目を undefined として加えたもので，configure に渡すと既定に戻る．
  */
-function useConfigured<Handle extends { dispose(): void }, Options>(
+function useConfigured<Handle extends { dispose(): void }, Options extends object>(
   ref: ElementRef,
   options: Options,
   attach: (element: HTMLElement) => Handle,
-  update: (handle: Handle, previous: Options) => void,
+  update: (handle: Handle, previous: Options, changes: Options) => void,
+  readIdentity?: () => unknown,
 ): RefObject<Handle | null> {
   const previous = useRef(options);
-  const handle = useAttachment(ref, (element) => {
-    previous.current = options;
-    return attach(element);
-  });
+  const handle = useAttachment(
+    ref,
+    (element) => {
+      previous.current = options;
+      return attach(element);
+    },
+    readIdentity,
+  );
 
   useBrowserLayoutEffect(() => {
     if (handle.current) {
-      update(handle.current, previous.current);
+      const cleared = Object.fromEntries(
+        Object.keys(previous.current).map((name) => [name, undefined]),
+      );
+      update(handle.current, previous.current, { ...cleared, ...options });
     }
     previous.current = options;
   });
   return handle;
+}
+
+/** 設定の中身が同じかどうか．同じ項目を持つもの同士を比べる． */
+function isSameOptions<Options extends object>(first: Options, second: Options): boolean {
+  const names = Object.keys(first) as (keyof Options)[];
+  return names.every((name) => Object.is(first[name], second[name]));
 }
 
 /** 配列は再レンダリングのたびに新しくなるため，中身で比べる． */
@@ -980,35 +1022,40 @@ function isSameList(
 }
 
 /** ref が指す要素の文章の行に沿って，ハイライト・下線・打ち消し・黒塗りを描く． */
-export function useBleed(ref: ElementRef, options: BleedOptions = {}): RefObject<Bleed | null> {
+export function useBleed(
+  ref: ElementRef,
+  { target, ...options }: BleedHookOptions = {},
+): RefObject<Bleed | null> {
   const { progress } = options;
+  const readTarget = (): HTMLElement | undefined => resolveElement(target) ?? undefined;
   return useConfigured(
     ref,
     options,
-    (element) => createBleed(element, options),
-    (bleed, previous) => {
-      bleed.configure(options);
-      if (progress !== undefined && progress !== previous.progress) {
+    (element) => createBleed(element, { ...options, target: readTarget() }),
+    (bleed, previous, changes) => {
+      bleed.configure(changes);
+      if (progress !== undefined && !Object.is(progress, previous.progress)) {
         bleed.setProgress(progress);
       }
     },
+    readTarget,
   );
 }
 
 /** ref が指す要素を，指定した位置から広がる墨で覆う・現す． */
 export function useBlot(ref: ElementRef, options: BlotOptions = {}): RefObject<Blot | null> {
-  const { origin, progress, ...look } = options;
+  const { origin, progress } = options;
   return useConfigured(
     ref,
     options,
     (element) => createBlot(element, options),
-    (blot, previous) => {
+    (blot, previous, { origin: _, ...look }) => {
       blot.configure(look);
       // spread などで変えた起点を，再レンダリングで戻さない．
-      if (origin && (origin.x !== previous.origin?.x || origin.y !== previous.origin.y)) {
+      if (origin && !isSameList([origin.x, origin.y], [previous.origin?.x, previous.origin?.y])) {
         blot.setOrigin(origin);
       }
-      if (progress !== undefined && progress !== previous.progress) {
+      if (progress !== undefined && !Object.is(progress, previous.progress)) {
         blot.setProgress(progress);
       }
     },
@@ -1021,7 +1068,8 @@ export function useCrest(ref: ElementRef, options: CrestOptions = {}): RefObject
     ref,
     options,
     (element) => createCrest(element, options),
-    (crest) => crest.configure(options),
+    (crest, _, changes) => crest.configure(changes),
+    () => options.bands,
   );
 }
 
@@ -1032,9 +1080,9 @@ export function useSeam(ref: ElementRef, options: SeamOptions = {}): RefObject<S
     ref,
     options,
     (element) => createSeam(element, options),
-    (seam, previous) => {
-      seam.configure(options);
-      if (ratio !== undefined && ratio !== previous.ratio) {
+    (seam, previous, changes) => {
+      seam.configure(changes);
+      if (ratio !== undefined && !Object.is(ratio, previous.ratio)) {
         seam.setRatio(ratio);
       }
     },
@@ -1059,8 +1107,8 @@ export function useWell(
       shown.current = isOpenWithoutTarget ? null : false;
       return createWell(element, { ...look, open: isOpenWithoutTarget });
     },
-    (well) => {
-      well.configure(look);
+    (well, _, changes) => {
+      well.configure(changes);
       if (open === undefined) {
         shown.current = undefined;
         return;
@@ -1088,9 +1136,15 @@ export function useLens(ref: ElementRef, options: LensOptions = {}): RefObject<L
     ref,
     options,
     (element) => createLens(element, options),
-    (lens, previous) => {
-      lens.configure(options);
-      if (activeIndex !== undefined && activeIndex !== previous.activeIndex) {
+    (lens, previous, changes) => {
+      const { count } = lens.getSnapshot();
+      lens.configure(changes);
+      if (activeIndex === undefined) {
+        return;
+      }
+      // 点が足りずに手前で止まっていた位置は，点の数が変わったら合わせ直す．
+      const isLimited = activeIndex > count - 1 && lens.getSnapshot().count !== count;
+      if (isLimited || !Object.is(activeIndex, previous.activeIndex)) {
         lens.setActive(activeIndex);
       }
     },
@@ -1104,8 +1158,8 @@ export function useWeir(ref: ElementRef, options: WeirOptions = {}): RefObject<W
     ref,
     options,
     (element) => createWeir(element, options),
-    (weir, previous) => {
-      weir.configure(options);
+    (weir, previous, changes) => {
+      weir.configure(changes);
       if (!isSameList(values, previous.values ?? [])) {
         weir.setValues(values);
       }
@@ -1119,7 +1173,7 @@ export function useDrip(ref: ElementRef, options: DripOptions = {}): RefObject<D
     ref,
     options,
     (element) => createDrip(element, options),
-    (drip) => drip.configure(options),
+    (drip, _, changes) => drip.configure(changes),
   );
 }
 
@@ -1136,10 +1190,13 @@ export function useLiquid(
   const { pattern, style, fill, autoBind } = look;
   const applied = useRef<LiquidChanges & { items?: readonly HTMLElement[] }>({});
   /** セレクタは，同じ文字列でも見つかる要素が変わるため，そのつど探し直す． */
-  const readItems = (element: HTMLElement): readonly HTMLElement[] =>
-    typeof items === "string"
-      ? [...element.querySelectorAll<HTMLElement>(items)]
-      : (items ?? []).flatMap((item) => resolveElement(item) ?? []);
+  const readItems = (element: HTMLElement): readonly HTMLElement[] => {
+    // 空の文字列はセレクタとして使えないため，省いたときと同じに扱う．
+    const found = items || [];
+    return typeof found === "string"
+      ? [...element.querySelectorAll<HTMLElement>(found)]
+      : found.flatMap((item) => resolveElement(item) ?? []);
+  };
 
   const liquid = useAttachment(
     ref,
@@ -1147,7 +1204,7 @@ export function useLiquid(
       applied.current = { items: readItems(element), value, values, max };
       return attachLiquid(element, design, { ...look, ...applied.current });
     },
-    JSON.stringify([design, pattern, style, fill, autoBind]),
+    () => JSON.stringify([design, pattern, style, fill, autoBind]),
   );
 
   useBrowserLayoutEffect(() => {
@@ -1158,7 +1215,8 @@ export function useLiquid(
     const nextItems = readItems(ref.current);
     applied.current = { items: nextItems, value, values, max };
     const isDataChanged =
-      value !== previous.value || max !== previous.max || !isSameList(values, previous.values);
+      !isSameList([value, max], [previous.value, previous.max]) ||
+      !isSameList(values, previous.values);
     const isItemsChanged = !isSameList(nextItems, previous.items);
     if (isDataChanged || isItemsChanged) {
       liquid.current.update({

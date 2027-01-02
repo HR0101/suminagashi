@@ -197,8 +197,8 @@ test("trigger で動かしたあと，clear で元の絵に戻る", async () => 
       await waitFrames(1);
       moved = Math.max(moved, countDifferences(before, readPicture()));
     }
-    // 図形を項目に合わせるだけの fluid と，ポインタに付いていく wake には，値がない．
-    expect(pattern === "fluid" || pattern === "wake" || moved > 20, `${design}: 動いていません`);
+    // 図形を項目に合わせるだけの fluid には，値がない．
+    expect(pattern === "fluid" || moved > 20, `${design}: 動いていません`);
     liquid.trigger();
     await waitFrames(4);
     liquid.clear();

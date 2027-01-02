@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { InkStage, measureFrame, toLocalPoint, type InkStageHooks } from "../src/core/backdrop.js";
+import { createBleed } from "../src/bleed/index.js";
+import { createBlot } from "../src/blot/index.js";
+import { createCrest } from "../src/crest/index.js";
+import { createDrip } from "../src/drip/index.js";
+import { createLens } from "../src/lens/index.js";
+import { createSeam } from "../src/seam/index.js";
+import { createWeir } from "../src/weir/index.js";
 import { createWell } from "../src/well/index.js";
 import { resolveFocusRect } from "../src/well/well.js";
 import { advanceFrame, countPendingFrames, runUntilIdle } from "./fakeBrowser.js";
@@ -251,5 +258,78 @@ test("Well: 文書から外れた対象は測り直さず，最後の位置に�
     runUntilIdle();
     assert.equal(well.getSnapshot().rect.width, 120);
     well.dispose();
+  });
+});
+
+test("墨の8種: 破棄したあとは，どの指示も状態，重なり，ループを変えず，不正な値でも失敗しない", () => {
+  withDom(() => {
+    const brokenSpring = { response: -1 };
+    const origin = { x: 0, y: 0 };
+    const rect = { x: 9, y: 9, width: 9, height: 9 };
+    const cases: {
+      create: (element: HTMLElement) => { dispose(): void; getSnapshot(): object };
+      calls: [name: string, ...args: unknown[]][];
+    }[] = [
+      {
+        create: (element) => createBleed(element, { progress: 0.5 }),
+        calls: [["setProgress", 1], ["reveal"], ["clear"], ["refreshRects"], ["configure", { style: "redact", spring: brokenSpring }]],
+      },
+      {
+        create: (element) => createBlot(element, { progress: 0.5 }),
+        calls: [["spread", origin], ["retract"], ["setProgress", 1], ["setOrigin", origin], ["configure", { layer: "back", reveal: true, spring: brokenSpring }]],
+      },
+      {
+        create: (element) => createCrest(element),
+        calls: [["setValues", [1, 1, 1]], ["setLevel", 1], ["push"], ["clear"], ["configure", { style: "bars" }]],
+      },
+      {
+        create: (element) => createDrip(element),
+        calls: [["drop"], ["setTyping", true], ["clear"], ["configure", { radius: 30 }]],
+      },
+      {
+        create: (element) => createLens(element),
+        calls: [["setActive", 3], ["setFocus", 2], ["push"], ["configure", { count: 9, spring: brokenSpring }]],
+      },
+      {
+        create: (element) => createSeam(element),
+        calls: [["setRatio", 0.8], ["pull", 9], ["release"], ["push"], ["configure", { spring: brokenSpring }]],
+      },
+      {
+        create: (element) => createWeir(element, { values: [1] }),
+        calls: [["setValues", [1, 2]], ["push"], ["configure", { maxValue: 9, spring: brokenSpring }]],
+      },
+      {
+        create: (element) => createWell(element),
+        calls: [["focusElement", asElement(createMockElement())], ["focusRect", rect], ["cover"], ["open"], ["clear"], ["configure", { style: "crater", spring: brokenSpring }]],
+      },
+    ];
+    for (const { create, calls } of cases) {
+      for (const [name, ...args] of calls) {
+        const container = createMockElement(300, 200);
+        const pattern = create(asElement(container));
+        const { style } = container.children[0]!;
+        pattern.dispose();
+        const before = { ...pattern.getSnapshot(), zIndex: style["zIndex"] };
+        const label = `${pattern.constructor.name}.${name}`;
+        const method = Reflect.get(pattern, name) as (...values: unknown[]) => void;
+        assert.doesNotThrow(() => method.apply(pattern, args), label);
+        assert.deepEqual({ ...pattern.getSnapshot(), zIndex: style["zIndex"] }, before, label);
+        assert.equal(countPendingFrames(), 0, label);
+      }
+    }
+  });
+});
+
+test("墨の8種: 不正なばねはその場で断り，そのあとの設定の変更には影響しない", () => {
+  withDom(() => {
+    const creators = [createBleed, createBlot, createLens, createSeam, createWeir, createWell];
+    for (const create of creators) {
+      const pattern = create(asElement(createMockElement(300, 200)), { spring: { response: 0.3 } });
+      const label = pattern.constructor.name;
+      assert.throws(() => pattern.configure({ spring: { response: -1 } }), RangeError, label);
+      assert.doesNotThrow(() => pattern.configure({ fill: "#ff0000" }), label);
+      assert.doesNotThrow(() => pattern.configure({ spring: { dampingRatio: 0.9 } }), label);
+      pattern.dispose();
+    }
   });
 });

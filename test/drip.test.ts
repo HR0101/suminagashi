@@ -67,3 +67,26 @@ test("Drip: 動きを減らす設定では，落ちる動きを省いて跡だ�
     drip.dispose();
   });
 });
+
+test("Drip: 落ちた跡の輪は，背の低い要素でも上下からはみ出さない", () => {
+  withDom(() => {
+    for (const height of [100, 40, 24, 6]) {
+      const container = createMockElement(200, height);
+      const drip = createDrip(asElement(container), { style: "trace", radius: 12 });
+      const context = container.children[0]!.getContext("2d")!;
+      const rings: { top: number; bottom: number; radius: number }[] = [];
+      context.arc = (...[, y, radius]: number[]) => {
+        const reach = radius! + context.lineWidth / 2;
+        rings.push({ top: y! - reach, bottom: y! + reach, radius: radius! });
+      };
+      drip.drop();
+      runUntilIdle();
+      assert.ok(rings.length > 10);
+      const isInside = rings.every(
+        ({ top, bottom, radius }) => radius > 0 && top >= -1e-9 && bottom <= height + 1e-9,
+      );
+      assert.ok(isInside, `高さ${height}: ${JSON.stringify(rings.at(-1))}`);
+      drip.dispose();
+    }
+  });
+});

@@ -45,3 +45,9 @@ test("Crest: 渡した値まで動いて止まり，clear で0に戻る", () => 
     assert.equal(countPendingFrames(), 0);
   });
 });
+
+test("Crest: 読み直した先が1つだけでも，数値でない値を書き込まない", () => {
+  const target = new Float32Array(1);
+  resampleIntoBuffer([0.25, 0.5, 0.75], target, 0);
+  assert.equal(target[0], 0.25);
+});

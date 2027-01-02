@@ -9,7 +9,7 @@ import {
   type Backdrop,
   type LocalFrame,
 } from "../core/backdrop.js";
-import { startTask, type FrameTask } from "../core/frameLoop.js";
+import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { animate, type Motion } from "../core/motion.js";
 import { onReducedMotionChange } from "../core/motionPreference.js";
 import type { FluidShape } from "./field.js";
@@ -53,6 +53,9 @@ interface Attachment {
 }
 
 const PERCENT = 100;
+// この倍率より小さく縮んだ図形は，混ざり方も弱める．
+// 大きさが0になった瞬間に影響が消えるので，直前まで強く混ざっていると，隣の形が1フレームで飛んで見える．
+const FULL_BLEND_SCALE = 0.1;
 
 export class Fluid {
   readonly #options: FluidOptions;
@@ -229,6 +232,7 @@ export class Fluid {
     if (!this.#attachment) {
       return;
     }
+    stopTask(this.#draw);
     this.#attachment.stopReducedMotionWatch();
     this.#attachment.surface.dispose();
     this.#attachment.backdrop.remove();
@@ -300,6 +304,12 @@ function allowsBond({ options: { bondTo } }: Member, other: Member): boolean {
 /** 要素の配置を読み取る．今の移動量を差し引き，動かす前の中心を求める． */
 function measureMember(member: Member, frame: LocalFrame): void {
   const { element } = member;
+  if (!element.isConnected) {
+    // 文書から外れた要素は位置を測れない．大きさだけを0にして，液体を消す．
+    member.halfWidth = 0;
+    member.halfHeight = 0;
+    return;
+  }
   const { x, y, width, height } = toLocalRect(frame, element.getBoundingClientRect());
   const { transform, borderTopLeftRadius } = getComputedStyle(element);
   const applied = new DOMMatrix(transform);
@@ -328,8 +338,11 @@ function updateShape({ motion, shape, homeX, homeY, halfWidth, halfHeight, radiu
   shape.halfWidth = halfWidth * scaleX;
   shape.halfHeight = halfHeight * scaleY;
   // 縦横で倍率が違うと角は楕円になるが，液体の角は円だけなので，小さい方に合わせる．
-  shape.radius = radius * Math.min(scaleX, scaleY);
-  shape.blend = opacity;
+  const smallerScale = Math.min(scaleX, scaleY);
+  shape.radius = radius * smallerScale;
+  // 大きさが0の図形も，混ざる強さが残っていると，その位置に液体があるように隣の輪郭を引き寄せる．
+  const hasArea = shape.halfWidth > 0 && shape.halfHeight > 0;
+  shape.blend = hasArea ? opacity * Math.min(smallerScale / FULL_BLEND_SCALE, 1) : 0;
 }
 
 /**

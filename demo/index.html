@@ -585,9 +585,9 @@
         <small>境目の近くをつかんで左右に引くとたわみ，離すと戻ります．</small>
         <div class="tile-surface" id="seamBox"></div>
         <div class="tile-controls">
-          <button class="tile-btn" data-seam-ratio="0.3" type="button">30%</button>
-          <button class="tile-btn" data-seam-ratio="0.5" type="button">50%</button>
-          <button class="tile-btn" data-seam-ratio="0.72" type="button">72%</button>
+          <button class="tile-btn" data-seam-ratio="0.3" aria-pressed="false" type="button">30%</button>
+          <button class="tile-btn" data-seam-ratio="0.5" aria-pressed="true" type="button">50%</button>
+          <button class="tile-btn" data-seam-ratio="0.72" aria-pressed="false" type="button">72%</button>
         </div>
       </div>
       <div class="tile">
@@ -603,12 +603,12 @@
       </div>
       <div class="tile">
         <h2>Lens（位置を示す点）</h2>
-        <small>選ばれた位置へ，印が伸びながら移ります．</small>
+        <small>選ばれた位置へ，印が伸びながら移ります．ポインタを重ねると，近くの点が大きくなります．</small>
         <div class="tile-surface" id="lensBox"></div>
         <div class="tile-controls">
-          <button class="tile-btn" data-lens-index="0" type="button">1</button>
-          <button class="tile-btn" data-lens-index="2" type="button">3</button>
-          <button class="tile-btn" data-lens-index="4" type="button">5</button>
+          <button class="tile-btn" data-lens-index="0" aria-pressed="true" type="button">1</button>
+          <button class="tile-btn" data-lens-index="2" aria-pressed="false" type="button">3</button>
+          <button class="tile-btn" data-lens-index="4" aria-pressed="false" type="button">5</button>
         </div>
       </div>
       <div class="tile">
@@ -626,7 +626,7 @@
         <div class="tile-surface" id="dripBox"></div>
         <div class="tile-controls">
           <button class="tile-btn" id="dripDrop" type="button">落とす</button>
-          <button class="tile-btn" id="dripTyping" type="button">入力中の点</button>
+          <button class="tile-btn" id="dripTyping" aria-pressed="false" type="button">入力中の点</button>
         </div>
       </div>
     </section>

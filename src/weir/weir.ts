@@ -1,7 +1,7 @@
 // 数値の列を，棒グラフ・折れ線・円弧のゲージとして，液面が上下するように描く．
 
-import { InkStage, clampFinite } from "../core/backdrop.js";
-import type { SpringConfig } from "../core/springSolver.js";
+import { InkStage, clampFinite, mergeOptions } from "../core/backdrop.js";
+import { toSpring, type Spring, type SpringConfig } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
 
 /** Weirの描画スタイル． */
@@ -32,6 +32,8 @@ export interface WeirOptions {
 const DEFAULT_FILL = "#14181c";
 const DEFAULT_LEVEL_SPRING = { response: 0.42, dampingRatio: 0.94 };
 const LEVEL_REST = { restDistance: 0.001, restSpeed: 0.005 };
+/** push で与える，1秒あたりの割合の変化． */
+const PUSH_SPEED = 3;
 const MAX_POINTS = 128;
 const BARS_PADDING = 8;
 const BAR_WIDTH_RATIO = 0.62;
@@ -59,23 +61,18 @@ export function normalizeSeries(values: readonly number[], explicitMax?: number)
 /** 数値の列を液面の高さで表すグラフ． */
 export class Weir {
   readonly #stage: InkStage;
-  #style: WeirStyle;
-  #fill: string;
+  #options: Omit<WeirOptions, "values"> = {};
   #values: readonly number[];
-  #maxValue: number | undefined;
-  #isClamped: boolean;
-  #spring: SpringConfig;
+  /** すべての値で使い回すばね．値がまだなくても，設定の誤りをその場で知らせるために先に作る． */
+  #spring: Spring;
   #levels: SpringValue[];
 
-  constructor(container: HTMLElement, options: WeirOptions = {}) {
-    this.#style = options.style ?? "bars";
-    this.#fill = options.fill ?? DEFAULT_FILL;
-    this.#values = [...(options.values ?? [])];
-    this.#maxValue = options.maxValue;
-    this.#isClamped = options.clampOvershoot ?? true;
-    this.#spring = { ...DEFAULT_LEVEL_SPRING, ...options.spring, ...LEVEL_REST };
-    this.#levels = normalizeSeries(this.#values, this.#maxValue).map(
-      (ratio) => new SpringValue(ratio, this.#spring),
+  constructor(container: HTMLElement, { values = [], ...options }: WeirOptions = {}) {
+    this.#values = [...values];
+    this.#options = options;
+    this.#spring = toSpring(options.spring ?? {}, DEFAULT_LEVEL_SPRING);
+    this.#levels = normalizeSeries(this.#values, options.maxValue).map((ratio) =>
+      this.#createLevel(ratio),
     );
     this.#stage = new InkStage(container, {
       step: (deltaSeconds) => this.#step(deltaSeconds),
@@ -88,22 +85,34 @@ export class Weir {
 
   /** 値の列を変える．空の配列を渡すと，何も描かなくなる． */
   setValues(values: readonly number[]): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#values = [...values];
     this.#aim();
     this.#stage.update();
   }
 
-  /** 見た目や最大値を変える．省いた項目は今の値のまま残る． */
+  /** 値を変えずに，液面を1回だけ揺らす．strength を負にすると，先に上へ動く． */
+  push(strength = 1): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
+    for (const level of this.#levels) {
+      level.velocity -= PUSH_SPEED * clampFinite(strength, -4, 4, 1);
+    }
+    this.#stage.update();
+  }
+
+  /** 見た目や最大値を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
   configure(options: Omit<WeirOptions, "values">): void {
-    this.#style = options.style ?? this.#style;
-    this.#fill = options.fill ?? this.#fill;
-    this.#maxValue = options.maxValue ?? this.#maxValue;
-    this.#isClamped = options.clampOvershoot ?? this.#isClamped;
-    if (options.spring) {
-      this.#spring = { ...this.#spring, ...options.spring, ...LEVEL_REST };
-      for (const level of this.#levels) {
-        level.setSpring(options.spring);
-      }
+    if (this.#stage.isDisposed) {
+      return;
+    }
+    this.#options = mergeOptions(this.#options, options);
+    this.#spring = toSpring(this.#options.spring ?? {}, DEFAULT_LEVEL_SPRING);
+    for (const level of this.#levels) {
+      level.setSpring(this.#spring);
     }
     this.#aim();
     this.#stage.update();
@@ -125,19 +134,23 @@ export class Weir {
 
   /** 渡された値と最大値から，それぞれの行き先を決める．増えた分は0から伸びる． */
   #aim(): void {
-    if (this.#stage.isDisposed) {
-      return;
-    }
-    const ratios = normalizeSeries(this.#values, this.#maxValue);
+    const ratios = normalizeSeries(this.#values, this.#options.maxValue);
     this.#levels.length = Math.min(this.#levels.length, ratios.length);
     ratios.forEach((ratio, index) => {
-      this.#levels[index] ??= new SpringValue(0, this.#spring);
+      this.#levels[index] ??= this.#createLevel(0);
       this.#levels[index].target = ratio;
     });
   }
 
+  #createLevel(ratio: number): SpringValue {
+    const level = new SpringValue(ratio, LEVEL_REST);
+    level.setSpring(this.#spring);
+    return level;
+  }
+
   #readLevel(level: SpringValue): number {
-    return this.#isClamped ? clampFinite(level.current, 0, 1, 0) : level.current;
+    const { clampOvershoot = true } = this.#options;
+    return clampOvershoot ? clampFinite(level.current, 0, 1, 0) : level.current;
   }
 
   #step(deltaSeconds: number): boolean {
@@ -152,13 +165,14 @@ export class Weir {
     if (this.#levels.length === 0) {
       return;
     }
-    context.fillStyle = this.#fill;
-    context.strokeStyle = this.#fill;
+    const { style, fill = DEFAULT_FILL } = this.#options;
+    context.fillStyle = fill;
+    context.strokeStyle = fill;
     context.lineCap = "round";
     context.lineJoin = "round";
-    if (this.#style === "sparkline") {
+    if (style === "sparkline") {
       this.#drawSparkline(context, width, height);
-    } else if (this.#style === "arc") {
+    } else if (style === "arc") {
       this.#drawArc(context, width, height);
     } else {
       this.#drawBars(context, width, height);

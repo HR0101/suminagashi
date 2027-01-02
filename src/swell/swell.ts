@@ -198,9 +198,11 @@ function clampOffset(offset: number, max: number): number {
   return Number.isFinite(offset) ? Math.min(Math.max(offset, 0), Math.max(max, 0)) : 0;
 }
 
+/** 合わせるスクロールを決める．省かれたときは，スタイルごとの既定の対象にする． */
 function resolveSourceTarget(
   container: HTMLElement,
-  spec: SwellSource,
+  style: SwellStyle,
+  spec: SwellSource = style === "overscroll" ? "self" : "window",
 ): HTMLElement | Window | null {
   if (spec === null) {
     return null;
@@ -570,9 +572,7 @@ export class Swell {
     const axis =
       options.axis ??
       (style === "overscroll" && (edge === "left" || edge === "right") ? "x" : "y");
-    const sourceSpec =
-      options.source !== undefined ? options.source : style === "overscroll" ? "self" : "window";
-    const source = resolveSourceTarget(container, sourceSpec);
+    const source = resolveSourceTarget(container, style, options.source);
 
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d");
@@ -620,8 +620,9 @@ export class Swell {
       this.#visibility = new IntersectionObserver((entries) => {
         this.#isVisible = entries.at(-1)?.isIntersecting ?? true;
         // 見えていない間は描いていないため，戻ってきたらすぐに今の状態を描く．
+        // ばねが動いている間は見えなくてもループが続くので，起こすのは揺らし続けるときだけでよい．
         this.#draw(0);
-        this.#wake();
+        this.#resumeSway();
       });
       this.#visibility.observe(container);
     }
@@ -629,9 +630,7 @@ export class Swell {
     this.#bindSource();
     this.#watchSelfScroll();
     this.#fit();
-    if (this.#sway > 0 && this.#isVisible && !this.#isReduced()) {
-      this.#wake();
-    }
+    this.#resumeSway();
   }
 
   /** 現在の進捗・境界割合（0〜1）． */
@@ -804,9 +803,7 @@ export class Swell {
     }
 
     this.#draw(0);
-    if (this.#sway > 0 && this.#isVisible) {
-      this.#wake();
-    }
+    this.#resumeSway();
   }
 
   /** コンテナの大きさとスクロール源の状態を再計測して再描画する． */
@@ -827,11 +824,11 @@ export class Swell {
    * 連動するスクロール源を替え，進捗を表すスタイルでは今のスクロール位置に合わせる．
    * null を渡すと，スクロールに反応しなくなる．
    */
-  setSource(source: SwellSource): void {
+  setSource(source?: SwellSource): void {
     if (this.#isDisposed) {
       return;
     }
-    const next = resolveSourceTarget(this.#container, source);
+    const next = resolveSourceTarget(this.#container, this.#style, source);
     if (next !== this.#source) {
       this.#unbindSource();
       this.#source = next;
@@ -1212,9 +1209,9 @@ export class Swell {
       this.#applyReducedTransition(true);
       return;
     }
-    if (this.#sway > 0 && this.#isVisible) {
-      this.#wake();
-    }
+    // 動きを減らす間は平らな形で描いているので，揺らし続けない場合も描き直す．
+    this.#draw(0);
+    this.#resumeSway();
   }
 
   #snapReducedState(): void {
@@ -1270,6 +1267,13 @@ export class Swell {
     this.#canvas.height = Math.round(height * ratio);
     applyEdgeTransform(this.#context, activeEdge, ratio, width, height);
     this.#draw(0);
+  }
+
+  /** 揺らし続ける設定で，今それが見えるなら，止まっていたループを動かす． */
+  #resumeSway(): void {
+    if (this.#sway > 0 && this.#isVisible && !this.#isReduced()) {
+      this.#wake();
+    }
   }
 
   #wake(): void {

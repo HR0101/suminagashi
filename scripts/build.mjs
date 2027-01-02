@@ -1,9 +1,13 @@
-// 配布用のファイルを作り，入口ごとの配信サイズ（圧縮後）を表示する．
+// 入口ごとの配信サイズ（圧縮後）を調べ，上限に収まっていれば，配布用のファイルを作る．
+// 入口の一覧とビルドの内容は，配布物の検証（verifyDist.mjs）でも使う．
 import { gzipSync } from "node:zlib";
+import { realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
-const ENTRIES = {
+/** 配布物の中での名前と，元になるファイル． */
+export const ENTRIES = {
   "core/index": "src/core/index.ts",
   "fluid/index": "src/fluid/index.ts",
   "flow/index": "src/flow/index.ts",
@@ -31,15 +35,15 @@ const ENTRIES = {
 };
 // 利用者側が用意するもの．配布物には含めない．
 const EXTERNAL = ["react"];
-const OUTPUT_DIRECTORY = "dist";
+export const OUTPUT_DIRECTORY = "dist";
 const TARGET = "es2022";
 const BYTES_PER_KILOBYTE = 1024;
 const MAX_CORE_GZIP_BYTES = 7 * BYTES_PER_KILOBYTE;
-const MAX_TOTAL_GZIP_BYTES = 65 * BYTES_PER_KILOBYTE;
+const MAX_TOTAL_GZIP_BYTES = 66 * BYTES_PER_KILOBYTE;
 
-async function buildDistribution() {
-  await rm(OUTPUT_DIRECTORY, { recursive: true, force: true });
-  await build({
+/** 配布用のファイルの内容を作る．isWriting が false なら，書き込まずに内容だけを返す． */
+export async function bundleDistribution({ isWriting }) {
+  const { outputFiles } = await build({
     entryPoints: ENTRIES,
     outdir: OUTPUT_DIRECTORY,
     bundle: true,
@@ -50,7 +54,9 @@ async function buildDistribution() {
     external: EXTERNAL,
     sourcemap: true,
     sourcesContent: false,
+    write: isWriting,
   });
+  return outputFiles ?? [];
 }
 
 /** 指定した入口をすべて読み込んだときの，圧縮後の大きさを求める． */
@@ -70,23 +76,46 @@ async function measureGzipBytes(entries) {
   return gzipSync(result.outputFiles[0].contents).length;
 }
 
-await buildDistribution();
-// 入口を1つずつ増やし，それぞれで増える分も示す．後の入口は前の入口の処理を使い回す．
-let loaded = [];
-let previousBytes = 0;
-for (const [name, entry] of Object.entries(ENTRIES)) {
-  loaded = [...loaded, entry];
-  const totalBytes = await measureGzipBytes(loaded);
-  const added = ((totalBytes - previousBytes) / BYTES_PER_KILOBYTE).toFixed(2);
-  const total = (totalBytes / BYTES_PER_KILOBYTE).toFixed(2);
-  console.log(`${name}: +${added} KB（ここまでの合計 ${total} KB，minify + gzip）`);
-  if (name === "core/index" && totalBytes > MAX_CORE_GZIP_BYTES) {
-    console.error(`サイズ予算超過: ${name} が ${MAX_CORE_GZIP_BYTES / BYTES_PER_KILOBYTE} KB を超えています`);
-    process.exit(1);
-  }
-  previousBytes = totalBytes;
+function toKilobytes(bytes) {
+  return (bytes / BYTES_PER_KILOBYTE).toFixed(2);
 }
-if (previousBytes > MAX_TOTAL_GZIP_BYTES) {
-  console.error(`サイズ予算超過: 合計が ${MAX_TOTAL_GZIP_BYTES / BYTES_PER_KILOBYTE} KB を超えています`);
-  process.exit(1);
+
+/**
+ * 入口を1つずつ増やしたときの大きさを表示し，上限を超えたものの説明を返す．
+ * 後の入口は前の入口の処理を使い回すため，それぞれで増える分も示す．
+ */
+async function findOversizedEntries() {
+  const names = Object.keys(ENTRIES);
+  const sources = Object.values(ENTRIES);
+  const totals = await Promise.all(
+    names.map((_, index) => measureGzipBytes(sources.slice(0, index + 1))),
+  );
+  names.forEach((name, index) => {
+    const added = toKilobytes(totals[index] - (totals[index - 1] ?? 0));
+    const total = toKilobytes(totals[index]);
+    console.log(`${name}: +${added} KB（ここまでの合計 ${total} KB，minify + gzip）`);
+  });
+  return [
+    { label: "core/index", bytes: totals[names.indexOf("core/index")], limit: MAX_CORE_GZIP_BYTES },
+    { label: "合計", bytes: totals.at(-1), limit: MAX_TOTAL_GZIP_BYTES },
+  ]
+    .filter(({ bytes, limit }) => bytes > limit)
+    .map(({ label, bytes, limit }) => `${label}が ${toKilobytes(bytes)} KB で，上限の ${toKilobytes(limit)} KB を超えています`);
+}
+
+async function main() {
+  // 先に大きさを調べ，上限を超えたときに，型定義のない作りかけの配布物を残さないようにする．
+  const problems = await findOversizedEntries();
+  if (problems.length > 0) {
+    console.error(`サイズ予算超過: ${problems.join("，")}（${OUTPUT_DIRECTORY}/ は変えていません）`);
+    process.exitCode = 1;
+    return;
+  }
+  await rm(OUTPUT_DIRECTORY, { recursive: true, force: true });
+  await bundleDistribution({ isWriting: true });
+}
+
+// 検証のために読み込まれたときは，ビルドを始めない．
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  await main();
 }

@@ -6,7 +6,7 @@
 
 import { placeBackdrop, readPixelRatio, type Backdrop } from "../core/backdrop.js";
 import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
-import { prefersReducedMotion } from "../core/motionPreference.js";
+import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { Spring } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
 
@@ -107,7 +107,8 @@ export class Tide {
   readonly #canvas: HTMLCanvasElement;
   readonly #context: CanvasRenderingContext2D;
   readonly #backdrop: Backdrop;
-  readonly #visibility: IntersectionObserver;
+  readonly #visibility: IntersectionObserver | undefined;
+  readonly #stopReducedMotionWatch: () => void;
   readonly #axis: TideAxis;
   readonly #boundaries: Boundary[] = [];
   readonly #listeners = new Set<TideListener>();
@@ -139,11 +140,14 @@ export class Tide {
     this.#backdrop = placeBackdrop(container, canvas, () => this.#fitContainer());
     // 角の丸い要素では，液体も同じ形に切り取る．
     canvas.style.borderRadius = "inherit";
-    this.#visibility = new IntersectionObserver((entries) => {
-      this.#isVisible = entries.at(-1)?.isIntersecting ?? true;
-      this.#wake();
-    });
-    this.#visibility.observe(container);
+    this.#stopReducedMotionWatch = onReducedMotionChange(() => this.#wake());
+    if (typeof IntersectionObserver === "function") {
+      this.#visibility = new IntersectionObserver((entries) => {
+        this.#isVisible = entries.at(-1)?.isIntersecting ?? true;
+        this.#resumeSway();
+      });
+      this.#visibility.observe(container);
+    }
     // 作った直後の push も効くよう，大きさの通知を待たずに測っておく．
     this.#fitContainer();
     this.#wake();
@@ -160,6 +164,9 @@ export class Tide {
    * 勢力の数を変えてもよい．増えた勢力は最後に加わり，幅0から広がる．
    */
   to(values: readonly number[]): void {
+    if (this.#isDisposed) {
+      return;
+    }
     const positions = toPositions(values);
     // 同じ割合を渡されるたびに起こすと，通知の中から呼ばれたときに止まらなくなる．
     if (this.#isHeadingTo(positions)) {
@@ -181,12 +188,18 @@ export class Tide {
 
   /** 動きを伴わずに割合を変える． */
   set(values: readonly number[]): void {
+    if (this.#isDisposed) {
+      return;
+    }
     this.#jumpTo(toPositions(values));
     this.#wake();
   }
 
   /** index 番目の勢力の側から境界線を押し，波を立てる．割合は変わらない． */
   push(index: number, { strength = 1, place = Math.random() }: TidePush = {}): void {
+    if (this.#isDisposed) {
+      return;
+    }
     assertFinite([strength, place], "push の値");
     if (prefersReducedMotion()) {
       return;
@@ -204,12 +217,18 @@ export class Tide {
 
   /** 色や揺らし続ける強さを変える．省いた項目は今の値のまま残る． */
   configure(settings: TideSettings): void {
+    if (this.#isDisposed) {
+      return;
+    }
     this.#applySettings(settings);
     this.#wake();
   }
 
   /** 動いている間，フレームごとに呼ばれる関数を登録する．戻り値を呼ぶと登録を外す． */
   onUpdate(listener: TideListener): () => void {
+    if (this.#isDisposed) {
+      return () => {};
+    }
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
@@ -222,7 +241,8 @@ export class Tide {
     this.#isDisposed = true;
     stopTask(this.#advance);
     stopTask(this.#draw);
-    this.#visibility.disconnect();
+    this.#stopReducedMotionWatch();
+    this.#visibility?.disconnect();
     this.#backdrop.remove();
     this.#listeners.clear();
   }
@@ -242,6 +262,18 @@ export class Tide {
     }
   }
 
+  /** 揺らし続ける設定なら，止まっていたループを動かす． */
+  #resumeSway(): void {
+    if (this.#sway > 0) {
+      this.#wake();
+    }
+  }
+
+  /** 揺らし続ける動きが，今見えるかどうか．大きさが0の間は，揺れ方を計算できない． */
+  #canSway(): boolean {
+    return this.#isVisible && this.#along > 0 && !prefersReducedMotion();
+  }
+
   /** すでに同じ割合へ向かっているか，着いているかどうか． */
   #isHeadingTo(positions: readonly number[]): boolean {
     const boundaries = this.#boundaries;
@@ -258,7 +290,10 @@ export class Tide {
 
   #jumpTo(positions: readonly number[]): void {
     this.#matchCount(positions.length);
-    this.#boundaries.forEach(({ position }, index) => position.jumpTo(positions[index]!));
+    this.#boundaries.forEach(({ position, waves }, index) => {
+      position.jumpTo(positions[index]!);
+      calmWaves(waves);
+    });
   }
 
   /** 境界線の数をそろえる．増えた境界線は右端（下端）から現れる． */
@@ -293,6 +328,7 @@ export class Tide {
     // Canvasの大きさを変えると中身が消えるため，次のフレームを待たずに描く．
     this.#fitCanvas(readDrawingRatio());
     this.#draw(0);
+    this.#resumeSway();
   }
 
   #fitCanvas(pixelRatio: number): void {
@@ -336,14 +372,23 @@ export class Tide {
 
   readonly #advance: FrameTask = (deltaSeconds) => {
     this.#elapsedSeconds += deltaSeconds;
-    const sway = this.#isVisible && !prefersReducedMotion() ? this.#sway : 0;
+    const sway = this.#canSway() ? this.#sway : 0;
+    const isReduced = prefersReducedMotion();
     let isMoving = sway > 0;
     this.#boundaries.forEach(({ position, waves }, index) => {
-      isMoving = position.step(deltaSeconds) || isMoving;
       waves.forEach((wave, order) => {
         wave.target = sway > 0 ? sway * this.#computeSway(index, order) : 0;
-        isMoving = wave.step(deltaSeconds) || isMoving;
       });
+      if (isReduced) {
+        // 動いている途中で設定が変わった場合も，残りの動きを省く．
+        position.jumpTo(position.target);
+        calmWaves(waves);
+        return;
+      }
+      isMoving = position.step(deltaSeconds) || isMoving;
+      for (const wave of waves) {
+        isMoving = wave.step(deltaSeconds) || isMoving;
+      }
     });
     startTask(this.#draw, "render");
     if (this.#listeners.size > 0) {
@@ -365,9 +410,12 @@ export class Tide {
   }
 
   readonly #draw: FrameTask = () => {
+    if (this.#across <= 0 || this.#along <= 0) {
+      return false;
+    }
     // 画素の細かさは，別の画面へ移すと変わるため毎回確かめる．
     const pixelRatio = readDrawingRatio();
-    if (pixelRatio !== this.#pixelRatio && this.#across > 0) {
+    if (pixelRatio !== this.#pixelRatio) {
       this.#fitCanvas(pixelRatio);
     }
     const context = this.#context;
@@ -451,6 +499,13 @@ export class Tide {
     // すべての揺れ方の山が1か所に重なったときの高さ．実際の波がこれを超えることはない．
     const peak = waves.reduce((sum, { current }) => sum + Math.abs(current), 0);
     return room / Math.max(room, this.#maxHeight * ROOM_PER_HEIGHT, peak * ROOM_PER_PEAK);
+  }
+}
+
+/** 波を，揺らし続けているときの高さ（揺らしていなければ0）でその場に静める． */
+function calmWaves(waves: readonly SpringValue[]): void {
+  for (const wave of waves) {
+    wave.jumpTo(wave.target);
   }
 }
 

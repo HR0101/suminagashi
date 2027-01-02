@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { createVeil, type Veil, type VeilEdge, type VeilOptions } from "../src/veil/index.js";
 import {
+  advanceFrame,
+  changeReducedMotion,
   countPendingFrames,
   interruptLastUpdate,
   reducedMotion,
@@ -182,4 +184,57 @@ test("通知の中で同じ割合を渡し続けても，静止すれば止ま�
   veil.to(0.6);
   runUntilIdle();
   assert.equal(veil.progress, 0.6);
+});
+
+test("戻っている途中で動きを減らす設定になると，波打たずにその場で止まる", () => {
+  const { veil, context } = createStage({ progress: 0.4 });
+  veil.pull(40, 0.3);
+  veil.release();
+  veil.to(0.8);
+  advanceFrame();
+  advanceFrame();
+  context.fillCount = 0;
+  context.fillRectCount = 0;
+  changeReducedMotion(true);
+  advanceFrame();
+  assert.equal(veil.progress, 0.8);
+  assert.equal(context.fillCount, 0);
+  assert.equal(context.fillRectCount, 1);
+  assert.equal(countPendingFrames(), 0);
+  changeReducedMotion(false);
+  runUntilIdle();
+
+  // configure で従うように変えたときも，動いている途中なら同じように止まる．
+  reducedMotion.matches = true;
+  veil.configure({ respectReducedMotion: false });
+  veil.to(0.2);
+  advanceFrame();
+  assert.ok(veil.progress > 0.2);
+  veil.configure({ respectReducedMotion: true });
+  advanceFrame();
+  assert.equal(veil.progress, 0.2);
+  assert.equal(countPendingFrames(), 0);
+});
+
+test("引いている間に動きを減らす設定になっても，引いた形は残る", () => {
+  const { veil, context } = createStage({ progress: 0.4 });
+  veil.pull(40, 0.3);
+  context.fillCount = 0;
+  changeReducedMotion(true);
+  advanceFrame();
+  assert.equal(context.fillCount, 1);
+  assert.equal(countPendingFrames(), 0);
+});
+
+test("破棄したあとは，不正な値を渡しても何も起こらない", () => {
+  const { veil } = createStage({ progress: 0.4 });
+  veil.dispose();
+  veil.to(Number.NaN);
+  veil.set(Number.NaN);
+  veil.pull(Number.NaN);
+  veil.push(Number.NaN);
+  veil.configure({ tension: Number.NaN });
+  veil.onUpdate(() => assert.fail("破棄したあとに呼ばれました"))();
+  assert.equal(veil.progress, 0.4);
+  assert.equal(countPendingFrames(), 0);
 });

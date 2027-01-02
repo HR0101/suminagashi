@@ -13,6 +13,7 @@ import {
   useCrest,
   useDrag,
   useDrip,
+  useFlow,
   useFluid,
   useFluidShape,
   useLens,
@@ -24,10 +25,12 @@ import {
   useSwell,
   useSwirl,
   useTide,
+  useVeil,
   useWake,
   useWeir,
   useWell,
 } from "../../src/react/index.js";
+import type { Veil } from "../../src/veil/index.js";
 import type { Bleed } from "../../src/bleed/index.js";
 import type { Blot } from "../../src/blot/index.js";
 import type { Crest } from "../../src/crest/index.js";
@@ -47,6 +50,7 @@ import type { Plume } from "../../src/plume/index.js";
 import type { Bridge } from "../../src/bridge/index.js";
 import type { Splash } from "../../src/splash/index.js";
 import {
+  copyCanvas,
   createBox,
   expect,
   expectClose,
@@ -753,4 +757,315 @@ testReact("useCrest と useDrip は，戻り値から動かせて，再レンダ
   expect(crest!.current === null && drip!.current === null, "戻り値が残っています");
   expect(document.querySelectorAll("canvas").length === 0, "Canvasが残っています");
   expect(!isLoopRunning(), "ループが残っています");
+});
+
+/** props を差し替えて描き直せるように，コンポーネントを置く． */
+function mountWithProps<Props extends object>(
+  mount: Mount,
+  Component: (props: Props) => ReactElement,
+  initial: Props,
+): { update(props: Props): void; unmount(): void } {
+  let update!: (props: Props) => void;
+  function Host(): ReactElement {
+    const [props, setProps] = useState(initial);
+    update = (next) => flushSync(() => setProps(next));
+    return <Component {...props} />;
+  }
+  const root = mount(<Host />);
+  return {
+    update: (props) => update({ ...props }),
+    unmount: () => root.unmount(),
+  };
+}
+
+type ElementHolder = { readonly current: HTMLElement | null };
+
+/** 要素に付いたCanvasの，上半分と下半分のどちらに墨があるか． */
+function readInkHalves(id: string): string {
+  const canvas = find(id).querySelector("canvas")!;
+  const { data } = copyCanvas(canvas).getImageData(0, 0, canvas.width, canvas.height);
+  const middle = data.length / 2;
+  const isInk = (value: number, index: number): boolean => index % 4 === 3 && value > 128;
+  const hasTop = data.subarray(0, middle).some(isInk);
+  const hasBottom = data.subarray(middle).some(isInk);
+  return `${hasTop ? "上" : ""}${hasBottom ? "下" : ""}`;
+}
+
+const PANEL = { position: "relative", width: 240, height: 80 } as const;
+
+testReact("項目や点があとから増えると，足りずに止まっていた位置まで進む", async (mount) => {
+  let bridge: Handle<Bridge>;
+  let lens: Handle<Lens>;
+  function Steps({ count, step }: { count: number; step: number }): ReactElement {
+    const box = useRef<HTMLDivElement>(null);
+    const dots = useRef<HTMLDivElement>(null);
+    const items = [useRef(null), useRef(null), useRef(null), useRef(null)];
+    bridge = useBridge(box, { steps: items.slice(0, count), step });
+    lens = useLens(dots, { count, activeIndex: step });
+    return (
+      <div>
+        <div ref={box} style={PANEL}>
+          {items.slice(0, count).map((item, index) => (
+            <i key={index} ref={item} style={{ ...CIRCLE, width: 20, height: 20, left: index * 60 }} />
+          ))}
+        </div>
+        <div ref={dots} style={PANEL} />
+      </div>
+    );
+  }
+  const read = (): string => [bridge!.current!.step, lens!.current!.getSnapshot().activeIndex].join();
+  const view = mountWithProps(mount, Steps, { count: 1, step: 2 });
+  await waitUntilIdle();
+  expect(read() === "0,0", `最初: ${read()}`);
+  view.update({ count: 4, step: 2 });
+  await waitUntilIdle();
+  expect(read() === "2,2", `増やしたあと: ${read()}`);
+
+  // 足りている間に手元で動かした位置は，項目の数が変わっても戻さない．
+  bridge!.current!.toStep(1);
+  lens!.current!.setActive(1);
+  view.update({ count: 3, step: 2 });
+  await waitUntilIdle();
+  expect(read() === "1,1", `減らしたあと: ${read()}`);
+
+  // 途中の位置を小数で示したときも，足りずに止まっていれば合わせ直す．
+  view.update({ count: 2, step: 1.5 });
+  await waitUntilIdle();
+  expect(read() === "1,1", `足りない間: ${read()}`);
+  view.update({ count: 4, step: 1.5 });
+  await waitUntilIdle();
+  expect(read() === "1.5,1.5", `小数の位置: ${read()}`);
+  view.unmount();
+});
+
+testReact("useSwell は，source の ref があとから決まったり替わったりしても付いていく", async (mount) => {
+  let swell: Handle<Swell>;
+  function Surface({ source }: { source: ElementHolder }): ReactElement {
+    const box = useRef<HTMLDivElement>(null);
+    swell = useSwell(box, { style: "meniscus", source });
+    return <div ref={box} style={PANEL} />;
+  }
+  // 囲む要素の ref は，中のコンポーネントの準備が終わったあとに決まる．
+  function Page({ which }: { which: "first" | "second" | "none" }): ReactElement {
+    const first = useRef<HTMLDivElement>(null);
+    const second = useRef<HTMLDivElement>(null);
+    const empty = useRef<HTMLDivElement>(null);
+    const scroller = { height: 60, overflow: "auto" } as const;
+    return (
+      <div>
+        <div id="first" ref={first} style={scroller}>
+          <Surface source={{ first, second, none: empty }[which]} />
+          <div style={{ height: 400 }} />
+        </div>
+        <div id="second" ref={second} style={scroller}>
+          <div style={{ height: 400 }} />
+        </div>
+      </div>
+    );
+  }
+  const scroll = async (id: string, place: number): Promise<number> => {
+    const element = find(id);
+    element.scrollTop = (element.scrollHeight - element.clientHeight) * place;
+    await waitFrames(3);
+    await waitUntilIdle();
+    return swell!.current!.progress;
+  };
+  const view = mountWithProps(mount, Page, { which: "first" });
+  await waitFrames(3);
+  const first = swell!.current;
+  // 割合の既定値（0.5）と区別できる位置で確かめる．
+  expectClose(await scroll("first", 0.8), 0.8, 0.05, "最初の対象");
+  view.update({ which: "second" });
+  await waitFrames(3);
+  await waitUntilIdle();
+  expectClose(swell!.current!.progress, 0, 0.05, "替えた直後の対象の位置");
+  expectClose(await scroll("second", 1), 1, 0.05, "替えた対象");
+  expectClose(await scroll("first", 0), 1, 0.05, "前の対象に反応しています");
+  view.update({ which: "none" });
+  await waitFrames(3);
+  expectClose(await scroll("second", 0), 1, 0.05, "対象がないのに反応しています");
+  expect(swell!.current === first, "作り直されています");
+  view.unmount();
+});
+
+testReact("作るときにしか決められない設定が変わると，作り直して反映する", async (mount) => {
+  let bleed: Handle<Bleed>;
+  let crest: Handle<Crest>;
+  let veil: Handle<Veil>;
+  interface Props {
+    target: "all" | "first" | "second";
+    bands: number;
+    edge: "top" | "bottom";
+  }
+  function Card({ target, bands, edge }: Props): ReactElement {
+    const box = useRef<HTMLDivElement>(null);
+    const meter = useRef<HTMLDivElement>(null);
+    const sheet = useRef<HTMLDivElement>(null);
+    const first = useRef<HTMLParagraphElement>(null);
+    const second = useRef<HTMLParagraphElement>(null);
+    bleed = useBleed(box, { target: { all: undefined, first, second }[target], progress: 1, fill: "#000" });
+    crest = useCrest(meter, { bands });
+    veil = useVeil(sheet, 0.5, { edge, fill: "#000" });
+    return (
+      <div>
+        <div id="text" ref={box} style={{ ...PANEL, color: "transparent" }}>
+          <p ref={first} style={{ position: "absolute", top: 0, margin: 0 }}>上の行</p>
+          <p ref={second} style={{ position: "absolute", top: 50, margin: 0 }}>下の行</p>
+        </div>
+        <div ref={meter} style={PANEL} />
+        <div id="sheet" ref={sheet} style={PANEL} />
+      </div>
+    );
+  }
+  const view = mountWithProps<Props>(mount, Card, { target: "first", bands: 8, edge: "top" });
+  await waitUntilIdle();
+  expect(readInkHalves("text") === "上", `target が first: ${readInkHalves("text")}`);
+  expect(readInkHalves("sheet") === "上", `edge が top: ${readInkHalves("sheet")}`);
+  const before = [bleed!.current, crest!.current, veil!.current];
+  view.update({ target: "first", bands: 8, edge: "top" });
+  expect(
+    before.every((handle, index) => handle === [bleed!.current, crest!.current, veil!.current][index]),
+    "同じ設定なのに作り直しています",
+  );
+  view.update({ target: "second", bands: 16, edge: "bottom" });
+  await waitUntilIdle();
+  expect(readInkHalves("text") === "下", `target が second: ${readInkHalves("text")}`);
+  expect(readInkHalves("sheet") === "下", `edge が bottom: ${readInkHalves("sheet")}`);
+  expect(crest!.current!.getSnapshot().bands === 16, "bands が変わっていません");
+  view.update({ target: "all", bands: 16, edge: "bottom" });
+  await waitUntilIdle();
+  expect(readInkHalves("text") === "上下", `target なし: ${readInkHalves("text")}`);
+  expect(document.querySelectorAll("canvas").length === 3, "前のCanvasが残っています");
+  view.unmount();
+  expect(document.querySelector("canvas") === null, "Canvasが残っています");
+});
+
+testReact("渡すのをやめた設定は，既定に戻る", async (mount) => {
+  let weir: Handle<Weir>;
+  let blot: Handle<Blot>;
+  function Chart({ isPlain }: { isPlain: boolean }): ReactElement {
+    const chart = useRef<HTMLDivElement>(null);
+    const cover = useRef<HTMLDivElement>(null);
+    const text = useRef<HTMLDivElement>(null);
+    weir = useWeir(chart, { values: [50, 100], ...(!isPlain && { maxValue: 200 }) });
+    blot = useBlot(cover, isPlain ? {} : { layer: "back", reveal: true, origin: { x: 0.2, y: 0.2 } });
+    useBleed(text, { style: "redact", progress: 1, ...(!isPlain && { fill: "rgba(0, 0, 0, 0.2)" }) });
+    return (
+      <div>
+        <div ref={chart} style={PANEL} />
+        <div id="cover" ref={cover} style={PANEL} />
+        <div id="redacted" ref={text} style={PANEL}>伏せる文章</div>
+      </div>
+    );
+  }
+  const readMaxAlpha = (): number => {
+    const canvas = find("redacted").querySelector("canvas")!;
+    const { data } = copyCanvas(canvas).getImageData(0, 0, canvas.width, canvas.height);
+    return data.reduce((max, value, index) => (index % 4 === 3 ? Math.max(max, value) : max), 0);
+  };
+  const readLayer = (): string => find("cover").querySelector("canvas")!.style.zIndex;
+  const view = mountWithProps(mount, Chart, { isPlain: false });
+  await waitUntilIdle();
+  expect(weir!.current!.getSnapshot().values.join() === "0.25,0.5", "最初の最大値");
+  expect(readLayer() === "-1" && readMaxAlpha() < 128, `最初: ${readLayer()} ${readMaxAlpha()}`);
+  const first = weir!.current;
+  view.update({ isPlain: true });
+  await waitUntilIdle();
+  expect(weir!.current!.getSnapshot().values.join() === "0.5,1", "最大値が自動に戻っていません");
+  expect(readLayer() !== "-1", "重なりが戻っていません");
+  expect(!blot!.current!.getSnapshot().reveal, "reveal が戻っていません");
+  expect(readMaxAlpha() > 250, `黒塗りが透けています: ${readMaxAlpha()}`);
+  expect(weir!.current === first, "作り直されています");
+  view.unmount();
+});
+
+testReact("同じ内容の再レンダリングでは，動かさず，手元の変化も戻さない", async (mount) => {
+  let tide: Handle<Tide>;
+  let flow: Handle<Flow>;
+  let veil: Handle<Veil>;
+  let bleed: Handle<Bleed>;
+  interface Props {
+    count: number;
+    share?: number;
+    shift?: number;
+  }
+  function Board({ count, share = 1, shift = 0 }: Props): ReactElement {
+    const votes = useRef<HTMLDivElement>(null);
+    const tabs = useRef<HTMLDivElement>(null);
+    const tab = useRef<HTMLButtonElement>(null);
+    const emptyTabs = useRef<HTMLDivElement>(null);
+    const sheet = useRef<HTMLDivElement>(null);
+    const text = useRef<HTMLDivElement>(null);
+    tide = useTide(votes, [share, 1], { colors: ["#f00", "#00f"] });
+    flow = useFlow(tabs, tab, { fill: "#000" });
+    useFlow(emptyTabs, null);
+    veil = useVeil(sheet, 0, { fill: "#000" });
+    // 計算に失敗した値（NaN）を渡し続けている場合．
+    bleed = useBleed(text, { progress: Number.NaN });
+    return (
+      <div data-count={count}>
+        <div ref={votes} style={PANEL} />
+        <div ref={tabs} style={PANEL}>
+          <button ref={tab} style={{ position: "absolute", left: 20 + shift, top: 20 }}>タブ</button>
+        </div>
+        <div ref={emptyTabs} style={PANEL} />
+        <div ref={sheet} style={PANEL} />
+        <div ref={text} style={PANEL}>文章</div>
+      </div>
+    );
+  }
+  const view = mountWithProps<Props>(mount, Board, { count: 0 });
+  await waitUntilIdle();
+  tide!.current!.to([3, 1]);
+  veil!.current!.open();
+  bleed!.current!.reveal();
+  await waitUntilIdle();
+  let notified = 0;
+  tide!.current!.onUpdate(() => notified++);
+  veil!.current!.onUpdate(() => notified++);
+  view.update({ count: 1 });
+  expect(!isLoopRunning(), "同じ内容なのに描画が始まっています");
+  await waitFrames(3);
+  expect(notified === 0, `同じ内容なのに通知が${notified}回届いています`);
+  expectClose(tide!.current!.shares[0]!, 0.75, 0.001, "手元で変えた割合");
+  expectClose(veil!.current!.progress, 1, 0.001, "手元で開いた膜");
+  expectClose(bleed!.current!.getSnapshot().progress, 1, 0.001, "手元で出した墨");
+
+  // 値や，選ばれている要素の位置が変われば，続けて動く．
+  view.update({ count: 1, share: 0 });
+  expect(isLoopRunning(), "割合が変わったのに動いていません");
+  await waitUntilIdle();
+  expectClose(tide!.current!.shares[0]!, 0, 0.001, "渡した割合");
+  view.update({ count: 1, share: 0, shift: 80 });
+  expect(isLoopRunning(), "選ばれている要素が動いたのに追いかけていません");
+  await waitUntilIdle();
+  expect(flow!.current!.activeElement !== null, "選択が外れています");
+  view.unmount();
+});
+
+testReact("useFluidShape は，渡す液体が替わると，新しい液体に移る", async (mount) => {
+  function Stage({ isSecond }: { isSecond: boolean }): ReactElement {
+    const firstBox = useRef<HTMLDivElement>(null);
+    const secondBox = useRef<HTMLDivElement>(null);
+    const item = useRef<HTMLDivElement>(null);
+    const first = useFluid(firstBox, { fill: "#000" });
+    const second = useFluid(secondBox, { fill: "#000" });
+    useFluidShape(isSecond ? second : first, item);
+    return (
+      <div>
+        <div id="one" ref={firstBox} style={{ position: "absolute", left: 0, top: 0, width: 200, height: 100 }} />
+        <div id="two" ref={secondBox} style={{ position: "absolute", left: 0, top: 0, width: 200, height: 100 }} />
+        <div ref={item} style={{ ...CIRCLE, left: 40, top: 20 }} />
+      </div>
+    );
+  }
+  const readOwners = (): string =>
+    ["one", "two"].filter((id) => readInkHalves(id) !== "").join();
+  const view = mountWithProps(mount, Stage, { isSecond: false });
+  await waitUntilIdle();
+  expect(readOwners() === "one", `最初: ${readOwners()}`);
+  view.update({ isSecond: true });
+  await waitUntilIdle();
+  expect(readOwners() === "two", `替えたあと: ${readOwners()}`);
+  view.unmount();
 });

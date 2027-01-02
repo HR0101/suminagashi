@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { createRipple, type Ripple, type RippleOptions } from "../src/ripple/index.js";
-import { countPendingFrames, reducedMotion, runUntilIdle } from "./fakeBrowser.js";
+import {
+  advanceFrame,
+  changeReducedMotion,
+  countPendingFrames,
+  reducedMotion,
+  runUntilIdle,
+} from "./fakeBrowser.js";
 
 class MockContext {
   fillStyle: string | CanvasGradient | CanvasPattern = "";
@@ -128,4 +134,44 @@ test("prefersReducedMotion 有効時は穏やかな全面フェードのみ描�
   assert.ok(context.fillRectCount > 0);
   assert.equal(context.fillCount, 0);
   assert.equal(countPendingFrames(), 0);
+});
+
+test("clear はその場でループも止め，破棄したあとは何もしない", () => {
+  const { ripple, context } = createStage();
+  ripple.drop(40, 40);
+  advanceFrame();
+  ripple.clear();
+  assert.equal(ripple.activeCount, 0);
+  assert.equal(countPendingFrames(), 0);
+  ripple.dispose();
+  let clearCount = 0;
+  context.clearRect = () => {
+    clearCount++;
+  };
+  ripple.clear();
+  assert.equal(clearCount, 0);
+});
+
+test("広がっている途中で動きを減らす設定になると，消えるのを待つ間だけ描く", () => {
+  const measureFrames = (fadeResponse: number): number => {
+    const { ripple } = createStage({ response: 2, wobble: 1, fadeResponse });
+    ripple.drop(40, 40);
+    advanceFrame();
+    changeReducedMotion(true);
+    const frameCount = runUntilIdle();
+    assert.equal(ripple.activeCount, 0);
+    changeReducedMotion(false);
+    return frameCount;
+  };
+  const fading = measureFrames(0.1);
+  assert.ok(fading > 2 && fading < 30, `止まるまでのフレーム数: ${fading}`);
+
+  // 満たしたまま保つ波紋は，動きがなくなった時点で止まる．
+  const { ripple } = createStage({ style: "fill", response: 2, wobble: 1 });
+  ripple.fill();
+  advanceFrame();
+  changeReducedMotion(true);
+  const held = runUntilIdle();
+  assert.equal(ripple.activeCount, 1);
+  assert.ok(held <= 2, `止まるまでのフレーム数: ${held}`);
 });

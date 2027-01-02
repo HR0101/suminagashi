@@ -93,7 +93,8 @@ export class FluidSurface {
   #isDisposed = false;
   readonly #scene: FluidScene = { shapes: [], strands: [], strandCount: 0, blendRange: 0 };
   readonly #bondSettings: BondSettings = { mergeDistance: 0, tearDistance: 0 };
-  #bonds: Bond[] = [];
+  /** 通知の中で外した糸は飛ばし，加えた糸は同じフレームで進めるため，たどっている間に変えられる Set で持つ． */
+  readonly #bonds = new Set<Bond>();
   #width = 0;
   #height = 0;
   #pixelRatio = 0;
@@ -174,8 +175,7 @@ export class FluidSurface {
         continue;
       }
       addedPartners.add(partner);
-      this.#bonds.push(new Bond(partner, shape));
-      this.#scene.strands.push(createStrand(), createStrand());
+      this.#addBond(partner, shape);
     }
     this.#scene.shapes.push(shape);
   }
@@ -186,8 +186,11 @@ export class FluidSurface {
     }
     const scene = this.#scene;
     scene.shapes = scene.shapes.filter((other) => other !== shape);
-    this.#bonds = this.#bonds.filter((bond) => bond.shapeA !== shape && bond.shapeB !== shape);
-    scene.strands.length = this.#bonds.length * 2;
+    for (const bond of this.#bonds) {
+      if (bond.shapeA === shape || bond.shapeB === shape) {
+        this.#removeBond(bond);
+      }
+    }
   }
 
   /** 登録済みの2つの図形を動的に糸で結ぶ． */
@@ -201,8 +204,7 @@ export class FluidSurface {
     ) {
       return;
     }
-    this.#bonds.push(new Bond(shapeA, shapeB));
-    this.#scene.strands.push(createStrand(), createStrand());
+    this.#addBond(shapeA, shapeB);
   }
 
   /** 2つの図形を結ぶ糸を解除する． */
@@ -210,14 +212,10 @@ export class FluidSurface {
     if (this.#isDisposed) {
       return;
     }
-    this.#bonds = this.#bonds.filter(
-      (bond) =>
-        !(
-          (bond.shapeA === shapeA && bond.shapeB === shapeB) ||
-          (bond.shapeA === shapeB && bond.shapeB === shapeA)
-        ),
-    );
-    this.#scene.strands.length = this.#bonds.length * 2;
+    const bond = this.#findBond(shapeA, shapeB);
+    if (bond) {
+      this.#removeBond(bond);
+    }
   }
 
   /** 2つの図形が現在つながっているかどうかを返す． */
@@ -234,7 +232,7 @@ export class FluidSurface {
     this.#scene.shapes.length = 0;
     this.#scene.strands.length = 0;
     this.#scene.strandCount = 0;
-    this.#bonds.length = 0;
+    this.#bonds.clear();
   }
 
   /** 糸の伸び縮みを進める．まだ動いている場合は true を返す． */
@@ -334,16 +332,31 @@ export class FluidSurface {
     this.#scene.shapes.length = 0;
     this.#scene.strands.length = 0;
     this.#scene.strandCount = 0;
-    this.#bonds.length = 0;
+    this.#bonds.clear();
     this.#drawnRegions = [];
   }
 
   #findBond(shapeA: FluidShape, shapeB: FluidShape): Bond | undefined {
-    return this.#bonds.find(
-      (bond) =>
+    for (const bond of this.#bonds) {
+      if (
         (bond.shapeA === shapeA && bond.shapeB === shapeB) ||
-        (bond.shapeA === shapeB && bond.shapeB === shapeA),
-    );
+        (bond.shapeA === shapeB && bond.shapeB === shapeA)
+      ) {
+        return bond;
+      }
+    }
+    return undefined;
+  }
+
+  /** 糸を加える．1本の糸は，両側から伸びる2本の形で描く． */
+  #addBond(shapeA: FluidShape, shapeB: FluidShape): void {
+    this.#bonds.add(new Bond(shapeA, shapeB));
+    this.#scene.strands.push(createStrand(), createStrand());
+  }
+
+  #removeBond(bond: Bond): void {
+    this.#bonds.delete(bond);
+    this.#scene.strands.length = this.#bonds.size * 2;
   }
 
   #notifyJoinChange(bond: Bond, wasJoined: boolean): void {
@@ -403,7 +416,7 @@ export class FluidSurface {
     return regions;
   }
 
-  /** 近くにある図形どうしと，糸でつながっている図形どうしを，同じ組にまとめる． */
+  /** 近くにある図形どうしと，糸が見えている図形どうしを，同じ組にまとめる． */
   #groupShapes(reach: number): void {
     const { shapes } = this.#scene;
     if (this.#groups.length < shapes.length) {
@@ -419,9 +432,10 @@ export class FluidSurface {
         }
       }
     }
-    // 全組み合わせの糸を図形の組ごとに探し直すと重いため，つながっている糸だけを1回たどる．
+    // 全組み合わせの糸を図形の組ごとに探し直すと重いため，見えている糸だけを1回たどる．
+    // 切れた直後の縮んでいく糸も含める．別の組に分けると，糸の先端が範囲の端で平らに切れる．
     for (const bond of this.#bonds) {
-      if (bond.isJoined) {
+      if (bond.isVisible) {
         this.#joinGroups(shapes.indexOf(bond.shapeA), shapes.indexOf(bond.shapeB));
       }
     }

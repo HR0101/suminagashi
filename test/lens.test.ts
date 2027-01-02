@@ -71,3 +71,32 @@ test("Lens: 拡大し終わったあとに注目を移すと，途中の位置�
     lens.dispose();
   });
 });
+
+test("Lens: push は，選ばれている位置を変えずに1回だけ動かして戻す", () => {
+  withDom(() => {
+    for (const style of ["dock", "pips", "worm"] as const) {
+      for (const focus of [null, 1]) {
+        const container = createMockElement(300, 80);
+        const lens = createLens(asElement(container), { style, count: 5, activeIndex: 2 });
+        const context = container.children[0]!.getContext("2d")!;
+        // 直前の1フレームで描いた点の半径と，印の位置．
+        let shapes: number[] = [];
+        context.clearRect = () => (shapes = []);
+        context.arc = (...[, , radius]: number[]) => shapes.push(radius!);
+        context.roundRect = (...[x, , width]: unknown[]) => shapes.push(x as number, width as number);
+        lens.setFocus(focus);
+        runUntilIdle();
+        const before = shapes.join();
+        const snapshot = lens.getSnapshot();
+        lens.push();
+        advanceFrame();
+        advanceFrame();
+        assert.notEqual(shapes.join(), before, `${style} ${focus}: 動いていません`);
+        runUntilIdle();
+        assert.equal(shapes.join(), before, `${style} ${focus}: 元に戻っていません`);
+        assert.deepEqual(lens.getSnapshot(), snapshot);
+        lens.dispose();
+      }
+    }
+  });
+});

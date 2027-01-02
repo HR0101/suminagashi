@@ -137,3 +137,15 @@ test("dispose 後はスタイルが戻り，以後の select は無視される"
   assert.equal(flow.activeElement, null);
   assert.equal(countPendingFrames(), 0);
 });
+
+test("数値でない radius や負の radius は，要素の角の丸みとして扱う", () => {
+  for (const radius of [Number.NaN, Number.POSITIVE_INFINITY, -4]) {
+    installGlobals();
+    const flow = createFlow(mockElement(0, 0, 400, 100), { radius });
+    openFlows.push(flow);
+    flow.select(mockElement(20, 20, 80, 40));
+    flow.select(mockElement(160, 20, 80, 40));
+    runUntilIdle();
+    assert.ok(latestContext.fillCount > 0, `radius ${radius}`);
+  }
+});

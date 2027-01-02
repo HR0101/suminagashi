@@ -712,3 +712,31 @@ test("通知の中で同じ割合を渡し続けても，静止すれば止ま�
   runUntilIdle();
   assert.equal(swell.progress, 0.6);
 });
+
+test("sway がなくても，動きを減らす設定を戻すとすぐに液面の形で描き直す", () => {
+  const { context } = createStage({ style: "meniscus", progress: 0.4, source: null });
+  const changeTo = (isReduced: boolean): void => {
+    reducedMotion.matches = isReduced;
+    for (const listener of mediaListeners) {
+      listener({ matches: isReduced });
+    }
+  };
+  changeTo(true);
+  context.fillCount = 0;
+  changeTo(false);
+  assert.ok(context.fillCount > 0, "平らな形のまま残っています");
+  assert.equal(countPendingFrames(), 0);
+});
+
+test("静止している間は，画面に出入りしてもループを起こさず，通知もしない", () => {
+  const { swell, context, notifyVisible } = createStage({ progress: 0.4, source: null });
+  runUntilIdle();
+  let updateCount = 0;
+  swell.onUpdate(() => updateCount++);
+  notifyVisible(false);
+  const clearCount = context.clearCount;
+  notifyVisible(true);
+  assert.equal(countPendingFrames(), 0);
+  assert.equal(updateCount, 0);
+  assert.ok(context.clearCount > clearCount, "戻ったときに描き直していません");
+});

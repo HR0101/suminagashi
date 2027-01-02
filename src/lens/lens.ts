@@ -1,7 +1,7 @@
 // 等間隔に並ぶ点で，ページの位置やドックの拡大を描く．
 
-import { InkStage, clampFinite } from "../core/backdrop.js";
-import { DEFAULT_SPRING, type SpringConfig } from "../core/springSolver.js";
+import { InkStage, clampFinite, mergeOptions } from "../core/backdrop.js";
+import { toSpring, type SpringConfig } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
 
 /** Lensの描画スタイル． */
@@ -42,6 +42,8 @@ const DEFAULT_SIGMA = 1.35;
 const DEFAULT_BASE_RADIUS = 7;
 const MIN_SIGMA = 0.25;
 const INDEX_REST = { restDistance: 0.001, restSpeed: 0.005 };
+/** push で与える速さ．1秒あたりの，点の間隔や拡大の度合いに対する割合． */
+const PUSH_SPEED = 16;
 const DOCK_ALPHA = 0.9;
 const IDLE_ALPHA = 0.34;
 const WORM_SCALE = 1.15;
@@ -74,6 +76,7 @@ export class Lens {
   readonly #springs: readonly SpringValue[];
   readonly #activeScales: number[] = [];
   readonly #focusScales: number[] = [];
+  #options: LensOptions = {};
   #style: LensStyle = "dock";
   #fill = DEFAULT_FILL;
   #count = DEFAULT_COUNT;
@@ -84,7 +87,7 @@ export class Lens {
 
   constructor(container: HTMLElement, options: LensOptions = {}) {
     this.#applyLook(options);
-    const spring = { ...DEFAULT_SPRING, ...options.spring, ...INDEX_REST };
+    const spring = { ...toSpring(options.spring ?? {}), ...INDEX_REST };
     const activeIndex = this.#limitIndex(options.activeIndex ?? 0);
     this.#active = new SpringValue(activeIndex, spring);
     this.#focus = new SpringValue(activeIndex, spring);
@@ -101,12 +104,18 @@ export class Lens {
 
   /** 選ばれている位置（0〜count-1）を変える．小数で途中の位置も表せる． */
   setActive(index: number): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#active.target = this.#limitIndex(index);
     this.#stage.update();
   }
 
   /** ポインタに近い位置（0〜count-1）を拡大する．null を渡すと元の大きさに戻す． */
   setFocus(index: number | null): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#hasFocus = index !== null && Number.isFinite(index);
     this.#presence.target = this.#hasFocus ? 1 : 0;
     if (this.#hasFocus) {
@@ -119,15 +128,35 @@ export class Lens {
     this.#stage.update();
   }
 
-  /** 見た目の設定を変える．省いた項目は今の値のまま残る． */
+  /** 選ばれている位置を変えずに，1回だけ動かす．"dock" では拡大し，ほかでは横に揺らす． */
+  push(strength = 1): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
+    const speed = PUSH_SPEED * clampFinite(strength, -4, 4, 1);
+    if (this.#style !== "dock") {
+      this.#active.velocity += speed;
+    } else if (this.#hasFocus) {
+      // すでに拡大しているため，いったん縮めてから戻す．
+      this.#presence.velocity -= speed;
+    } else {
+      this.#focus.jumpTo(this.#active.target);
+      this.#presence.velocity += speed;
+    }
+    this.#stage.update();
+  }
+
+  /** 見た目の設定を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
   configure(options: Omit<LensOptions, "activeIndex">): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#applyLook(options);
     this.#active.target = this.#limitIndex(this.#active.target);
     this.#focus.target = this.#limitIndex(this.#focus.target);
-    if (options.spring) {
-      for (const spring of this.#springs) {
-        spring.setSpring(options.spring);
-      }
+    const spring = toSpring(this.#options.spring ?? {});
+    for (const value of this.#springs) {
+      value.setSpring(spring);
     }
     this.#stage.update();
   }
@@ -147,18 +176,15 @@ export class Lens {
     this.#stage.dispose();
   }
 
-  #applyLook({ style, fill, count, magnification, sigma, baseRadius }: LensOptions): void {
-    this.#style = style ?? this.#style;
-    this.#fill = fill ?? this.#fill;
-    this.#count = Math.round(clampFinite(count ?? this.#count, 1, MAX_COUNT, this.#count));
-    this.#magnification = clampFinite(
-      magnification ?? this.#magnification,
-      1,
-      2.4,
-      this.#magnification,
-    );
-    this.#sigma = clampFinite(sigma ?? this.#sigma, 0.3, 6, this.#sigma);
-    this.#baseRadius = clampFinite(baseRadius ?? this.#baseRadius, 2, 40, this.#baseRadius);
+  #applyLook(changes: LensOptions): void {
+    this.#options = mergeOptions(this.#options, changes);
+    const { style, fill, count, magnification, sigma, baseRadius } = this.#options;
+    this.#style = style ?? "dock";
+    this.#fill = fill ?? DEFAULT_FILL;
+    this.#count = Math.round(clampFinite(count, 1, MAX_COUNT, DEFAULT_COUNT));
+    this.#magnification = clampFinite(magnification, 1, 2.4, DEFAULT_MAGNIFICATION);
+    this.#sigma = clampFinite(sigma, 0.3, 6, DEFAULT_SIGMA);
+    this.#baseRadius = clampFinite(baseRadius, 2, 40, DEFAULT_BASE_RADIUS);
   }
 
   #limitIndex(index: number): number {

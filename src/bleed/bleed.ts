@@ -3,11 +3,12 @@
 import {
   InkStage,
   clampFinite,
+  mergeOptions,
   toLocalRect,
   type CanvasLayer,
   type LocalFrame,
 } from "../core/backdrop.js";
-import { DEFAULT_SPRING, type SpringConfig } from "../core/springSolver.js";
+import { toSpring, type SpringConfig } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
 
 /** Bleedの描画スタイル． */
@@ -161,22 +162,17 @@ export class Bleed {
   readonly #stage: InkStage;
   readonly #progress: SpringValue;
   readonly #lineProgress: number[] = [];
-  #style: BleedStyle;
-  #fill: string | undefined;
-  #maxRects: number;
-  #thicknessRatio: number;
-  #roughness: number;
+  #options: BleedOptions = {};
+  #style: BleedStyle = "marker";
+  #maxRects = DEFAULT_MAX_RECTS;
+  #thicknessRatio = DEFAULT_THICKNESS_RATIO;
+  #roughness = DEFAULT_ROUGHNESS;
   #rects: BleedRect[] = [];
 
   constructor(container: HTMLElement, options: BleedOptions = {}) {
     this.#target = options.target ?? container;
-    this.#style = options.style ?? "marker";
-    this.#fill = options.fill;
-    this.#maxRects = toMaxRects(options.maxRects);
-    this.#thicknessRatio = toThicknessRatio(options.thicknessRatio);
-    this.#roughness = toRoughness(options.roughness);
-    this.#progress = new SpringValue(clampFinite(options.progress ?? 0, 0, 1, 0), {
-      ...DEFAULT_SPRING,
+    this.#applyLook(options);
+    this.#progress = new SpringValue(clampFinite(options.progress, 0, 1, 0), {
       ...options.spring,
       ...PROGRESS_REST,
     });
@@ -196,6 +192,9 @@ export class Bleed {
 
   /** 滲みの進捗（0〜1）を変える． */
   setProgress(progress: number): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#progress.target = clampFinite(progress, 0, 1, 0);
     this.#stage.update();
   }
@@ -210,18 +209,15 @@ export class Bleed {
     this.setProgress(0);
   }
 
-  /** 見た目の設定を変える．省いた項目は今の値のまま残る． */
+  /** 見た目の設定を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
   configure(options: Omit<BleedOptions, "target" | "progress">): void {
-    this.#style = options.style ?? this.#style;
-    this.#fill = options.fill ?? this.#fill;
-    this.#thicknessRatio = toThicknessRatio(options.thicknessRatio, this.#thicknessRatio);
-    this.#roughness = toRoughness(options.roughness, this.#roughness);
-    if (options.spring) {
-      this.#progress.setSpring(options.spring);
+    if (this.#stage.isDisposed) {
+      return;
     }
-    const maxRects = toMaxRects(options.maxRects, this.#maxRects);
-    if (maxRects !== this.#maxRects) {
-      this.#maxRects = maxRects;
+    const previousMaxRects = this.#maxRects;
+    this.#applyLook(options);
+    this.#progress.setSpring(toSpring(this.#options.spring ?? {}));
+    if (this.#maxRects !== previousMaxRects) {
       this.refreshRects();
     }
     this.#stage.setLayer(toLayer(this.#style));
@@ -248,6 +244,15 @@ export class Bleed {
     this.#rects = [];
   }
 
+  #applyLook(changes: BleedOptions): void {
+    this.#options = mergeOptions(this.#options, changes);
+    const { style, maxRects, thicknessRatio, roughness } = this.#options;
+    this.#style = style ?? "marker";
+    this.#maxRects = Math.floor(clampFinite(maxRects, 1, 1000, DEFAULT_MAX_RECTS));
+    this.#thicknessRatio = clampFinite(thicknessRatio, 0.04, 0.5, DEFAULT_THICKNESS_RATIO);
+    this.#roughness = clampFinite(roughness, 0, 12, DEFAULT_ROUGHNESS);
+  }
+
   #measure(): void {
     this.#rects = collectLineRects(this.#stage.measureFrame(), this.#target, this.#maxRects);
   }
@@ -258,7 +263,7 @@ export class Bleed {
       return;
     }
     context.fillStyle =
-      this.#fill ?? (this.#style === "redact" ? DEFAULT_REDACT_FILL : DEFAULT_FILL);
+      this.#options.fill ?? (this.#style === "redact" ? DEFAULT_REDACT_FILL : DEFAULT_FILL);
     context.translate(-this.#stage.scrollX, -this.#stage.scrollY);
     const lineProgress = computeLineProgress(this.#rects, progress, this.#lineProgress);
     for (let index = 0; index < this.#rects.length; index++) {
@@ -308,18 +313,6 @@ export class Bleed {
         return { top: y - INK_PADDING_Y, bottom: y + height + INK_PADDING_Y };
     }
   }
-}
-
-function toMaxRects(value: number | undefined, fallback = DEFAULT_MAX_RECTS): number {
-  return Math.floor(clampFinite(value ?? fallback, 1, 1000, fallback));
-}
-
-function toThicknessRatio(value: number | undefined, fallback = DEFAULT_THICKNESS_RATIO): number {
-  return clampFinite(value ?? fallback, 0.04, 0.5, fallback);
-}
-
-function toRoughness(value: number | undefined, fallback = DEFAULT_ROUGHNESS): number {
-  return clampFinite(value ?? fallback, 0, 12, fallback);
 }
 
 /** 文章の行に沿って墨が滲む表現を，要素に付ける． */

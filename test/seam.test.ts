@@ -73,3 +73,33 @@ test("Seam: 動きを減らす設定では，位置だけをすぐに変える",
     reducedMotion.matches = false;
   }
 });
+
+test("Seam: 動きを減らす設定でも，引いている間はたわみを保つ", () => {
+  reducedMotion.matches = true;
+  try {
+    withDom(() => {
+      const seam = createSeam(asElement(createMockElement(400, 200)));
+      seam.pull(20, 0.5);
+      assert.deepEqual(seam.getSnapshot(), { ratio: 0.5, deflection: 20, active: false });
+      seam.setRatio(0.7);
+      assert.equal(seam.getSnapshot().deflection, 20);
+      seam.release();
+      assert.equal(seam.getSnapshot().deflection, 0);
+      seam.dispose();
+    });
+  } finally {
+    reducedMotion.matches = false;
+  }
+});
+
+test("Seam: 引いている間にたわみの上限を下げると，その上限まで戻る", () => {
+  withDom(() => {
+    const seam = createSeam(asElement(createMockElement(400, 200)));
+    seam.pull(28);
+    runUntilIdle();
+    seam.configure({ maxDeflection: 5 });
+    runUntilIdle();
+    assert.ok(Math.abs(seam.getSnapshot().deflection - 5) < 0.1);
+    seam.dispose();
+  });
+});
