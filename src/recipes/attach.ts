@@ -110,6 +110,8 @@ interface DriverContext {
   readonly isBound: boolean;
   readonly items: readonly HTMLElement[];
   readonly data: LiquidData;
+  /** 値を渡されていないときに表す割合（0〜1）． */
+  readonly initialLevel: number;
 }
 
 /** パターンごとに異なる操作を，そろえた形で呼ぶためのつなぎ役． */
@@ -178,10 +180,10 @@ function findItemIndex(items: readonly HTMLElement[], event: Event): number {
 /** 0〜1 の度合いで表すパターン（開閉や広がり）のつなぎ役． */
 function driveLevel(
   instance: AnyLiquidInstance,
-  { element, data }: DriverContext,
+  { element, data, initialLevel }: DriverContext,
   moveTo: (level: number) => void,
 ): LiquidDriver & { getLevel(): number } {
-  let level = toRatio(data) ?? 0;
+  let level = toRatio(data) ?? initialLevel;
   const move = (next: number): void => {
     level = next;
     moveTo(next);
@@ -191,7 +193,7 @@ function driveLevel(
     instance,
     apply: (next) => move(toRatio(next) ?? level),
     pulse: toggle,
-    reset: (next) => move(toRatio(next) ?? 0),
+    reset: (next) => move(toRatio(next) ?? initialLevel),
     bind: (signal) => element.addEventListener("click", toggle, { signal }),
     getLevel: () => level,
   };
@@ -689,12 +691,12 @@ function driveWake({ element, style, fill, isBound }: DriverContext): LiquidDriv
 }
 
 function driveBleed(context: DriverContext): LiquidDriver {
-  const { element, style, fill, givenFill, data } = context;
+  const { element, style, fill, givenFill, data, initialLevel } = context;
   const bleed = createBleed(element, {
     style: style as BleedStyle | undefined,
     // 黒塗りだけは，半透明の既定の色では文字が透けるため，Bleed の既定に任せる．
     fill: style === "redact" ? givenFill : fill,
-    progress: toRatio(data),
+    progress: toRatio(data) ?? initialLevel,
   });
   const driver = driveLevel(bleed, context, (level) => bleed.setProgress(level));
   // 黒塗りは，重ねている間だけ外す．ほかの塗りは，重ねている間だけ付ける．
@@ -830,14 +832,18 @@ export function attachLiquid(
 
   let data: LiquidData = { value: options.value, values: options.values, max: options.max };
   const isBound = options.autoBind ?? true;
+  const style = options.style ?? (pattern === recipe.pattern ? recipe.style : undefined);
+  const isRecipeLook = pattern === recipe.pattern && style === recipe.style;
   const driver = DRIVERS[pattern]({
     element,
-    style: options.style ?? (pattern === recipe.pattern ? recipe.style : undefined),
+    style,
     fill: options.fill ?? DEFAULT_FILL,
     givenFill: options.fill,
     isBound,
     items,
     data,
+    // 別の見た目を指定されたときは，名前に合わせた初期の状態を使わない．
+    initialLevel: (isRecipeLook ? recipe.initialLevel : undefined) ?? 0,
   });
   const binding = new AbortController();
   const release = (): void => {

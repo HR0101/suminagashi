@@ -72,6 +72,51 @@ test("一覧：UIlearnの300種とUIサンプルのカテゴリを，重複な�
   assert.equal(getLiquidRecipe("custom-unknown-widget").pattern, "ripple");
 });
 
+test("一覧：専用の見た目がある名前には，その見た目を割り当てる", () => {
+  for (const [design, pattern, style] of [
+    ["skeleton", "swirl", "shimmer"],
+    ["badge", "drip", "badge"],
+    ["range-slider", "bead", "track"],
+    ["spoiler-blur", "bleed", "redact"],
+  ] as const) {
+    const recipe = getLiquidRecipe(design);
+    assert.deepEqual([recipe.pattern, recipe.style], [pattern, style], design);
+  }
+});
+
+test("伏せ字の名前では，値を渡さなくても黒塗りで始まり，重ねている間だけ外れる", () => {
+  withDom(() => {
+    const element = createMockElement(280, 120);
+    const liquid = attachLiquid(asElement(element), "spoiler-blur");
+    const read = (): number => {
+      runUntilIdle();
+      return (liquid.instance as Bleed).getSnapshot().progress;
+    };
+    assert.equal(read(), 1);
+    element.emit("pointerenter");
+    assert.equal(read(), 0);
+    element.emit("pointerleave");
+    assert.equal(read(), 1);
+    liquid.trigger();
+    assert.equal(read(), 0);
+    liquid.clear();
+    assert.equal(read(), 1);
+    liquid.update({ value: 0 });
+    assert.equal(read(), 0);
+    liquid.update({ value: undefined });
+    assert.equal(read(), 1);
+    liquid.dispose();
+
+    const marker = attachLiquid(asElement(createMockElement(280, 120)), "spoiler-blur", {
+      style: "marker",
+    });
+    runUntilIdle();
+    const { progress } = (marker.instance as Bleed).getSnapshot();
+    assert.equal(progress, 0, "別の見た目まで塗って始まりました");
+    marker.dispose();
+  });
+});
+
 test("すべての名前で，付けて動かして片付けても，Canvasや操作の受け取りが残らない", () => {
   withDom(() => {
     for (const { design, pattern } of listLiquidDesigns()) {
