@@ -2,39 +2,95 @@ name: CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# 同じPRに続けてpushしたときは，古い実行を止める．main の実行は止めない．
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # 秘密情報，コンフリクトの跡，巨大ファイル，絵文字，設定ファイルの構文を調べる．
   common:
     uses: HR0101/gh-ci-bootstrap/.github/workflows/common-ci.yml@v1
-    # リポごとに挙動を変えたい場合はコメントを外して調整できます:
-    # with:
-    #   enable-no-emoji: true
-    #   strict-emoji: false
-    #   enable-apple: true
-    #   max-file-size-mb: 10
-    #   always-run-builds: false
+    with:
+      # Node.js の検査は下のジョブで行う．ほかの言語は，このリポジトリでは使わない．
+      enable-node: false
+      enable-python: false
+      enable-apple: false
+      enable-flutter-dart: false
+      enable-dotnet: false
 
-  # このリポ固有のジョブ: Node 20 / 22 で型検査・テスト・ビルド・配布物検証を実行する．
+  # 型検査，単体テスト，ビルド（サイズの上限を含む），配布物の確認．
   verify:
+    name: 検証（Node ${{ matrix.node-version }}）
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [20, 22]
+        # package.json の engines の下限，開発に使っている版，最新のLTS．
+        node-version: [20, 22, 26]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci
       - run: npm run check
+
+  # 描画の位置やマウス操作は，単体テストでは確かめられない．ChromeはCIの環境に入っているものを使う．
+  browser:
+    name: Chromeでのテスト
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:browser
+
+  # package-lock.json のReactは新しい版だけなので，peerDependencies の下限でも動くことを確かめる．
+  react-minimum:
+    name: React 18 でのテスト
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save react@18 react-dom@18
+      - run: npm test
+      - run: npm run test:browser react
+
+  # 実行時の依存はなく，開発用の道具だけが対象なので，見つかっても失敗にはせず警告にする．
+  audit:
+    name: 依存パッケージの脆弱性
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm audit --audit-level=high || echo "::warning::high 以上の脆弱性があるか，確認に失敗しました．手元で npm audit を実行してください"
