@@ -1126,7 +1126,7 @@ export class Bridge {
       stopTask(this.#advance);
       stopTask(this.#draw);
     }
-    this.#draw(0);
+    this.refresh();
   }
 
   /** コンテナや接続要素の座標を測り直し，追従と再描画を行う． */

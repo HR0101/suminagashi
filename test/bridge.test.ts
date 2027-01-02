@@ -396,7 +396,35 @@ test("trackFill の二層描画と configure による動的設定更新", () =>
     context.fills.map((item) => item.fillStyle),
     ["#ff4400"],
   );
-  assert.ok(context.fills[0]!.maxY > 110, "sag により下方へたわむ");
+  runUntilIdle();
+  assert.equal(countPendingFrames(), 0);
+  assert.ok(context.fills[0]!.maxY > 130, "sag により下方へたわむ");
+
+  // meniscus: 0・細い線幅でも configure({ sag / curvature / port }) が確実に反映され静止する．
+  const sagStage = createStage({
+    fill: "#222222",
+    meniscus: 0,
+    lineWidth: 4,
+    edges: [{ from: nodeA, to: nodeB, progress: 1 }],
+  });
+  const baseMaxY = sagStage.context.fills[0]!.maxY;
+  assert.ok(baseMaxY <= 105);
+  sagStage.bridge.configure({ sag: 0.8 });
+  assert.ok(countPendingFrames() > 0, "sag 変更で追従アニメーションが起動する");
+  runUntilIdle();
+  assert.equal(countPendingFrames(), 0);
+  assert.ok(sagStage.context.fills[0]!.maxY > 125, "runUntilIdle 後に明確な下方たわみが描画される");
+
+  sagStage.bridge.configure({ port: "top", curvature: 0.9, sag: 0 });
+  assert.ok(countPendingFrames() > 0, "port/curvature 変更でも再追従する");
+  runUntilIdle();
+  assert.equal(countPendingFrames(), 0);
+  assert.ok(sagStage.context.fills[0]!.minY < 80, "port: top 変更で上辺側へ曲線が立ち上がる");
+
+  reducedMotion.matches = true;
+  sagStage.bridge.configure({ port: "auto", sag: 0.8 });
+  assert.equal(countPendingFrames(), 0);
+  assert.ok(sagStage.context.fills[0]!.maxY > 125, "reduced-motion 中は即時スナップで sag が反映される");
 });
 
 test("全ポート方向とゼロ距離保護および ResizeObserver 追従", () => {
