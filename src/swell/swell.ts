@@ -546,6 +546,7 @@ export class Swell {
   #isPulling = false;
   #isVisible = true;
   #isDisposed = false;
+  #lastEdgeSign: 1 | -1 = 1;
   #lastScrollPos = 0;
   #lastDeltaPx = 0;
   #elapsedSeconds = 0;
@@ -637,10 +638,10 @@ export class Swell {
    * @param progress 目標割合（0〜1）．
    */
   to(progress: number): void {
-    const clamped = clampUnit(progress, "progress");
     if (this.#isDisposed) {
       return;
     }
+    const clamped = clampUnit(progress, "progress");
     if (this.#isReduced()) {
       this.set(clamped);
       return;
@@ -655,10 +656,10 @@ export class Swell {
 
   /** 動きを伴わずに進捗または境界割合を即時設定する． */
   set(progress: number): void {
-    const clamped = clampUnit(progress, "progress");
     if (this.#isDisposed) {
       return;
     }
+    const clamped = clampUnit(progress, "progress");
     this.#isPulling = false;
     this.#level.jumpTo(clamped);
     this.#tilt.jumpTo(0);
@@ -685,13 +686,17 @@ export class Swell {
    * @param place 辺に沿った位置（0〜1）．既定は中央（0.5）．
    */
   pull(amountPx: number, place = 0.5): void {
-    assertFinite(amountPx, "amountPx");
-    const safePlace = clampUnit(place, "place");
     if (this.#isDisposed) {
       return;
     }
+    assertFinite(amountPx, "amountPx");
+    const safePlace = clampUnit(place, "place");
     this.#isPulling = true;
-    this.#overscroll.jumpTo(this.#edge === "both" ? amountPx : Math.max(amountPx, 0));
+    const nextOverscroll = this.#edge === "both" ? amountPx : Math.max(amountPx, 0);
+    if (nextOverscroll !== 0) {
+      this.#lastEdgeSign = nextOverscroll > 0 ? 1 : -1;
+    }
+    this.#overscroll.jumpTo(nextOverscroll);
     this.#pullPlace.jumpTo(safePlace);
     this.#draw(0);
     this.#notify();
@@ -724,9 +729,12 @@ export class Swell {
    * @param place 辺に沿った位置（0〜1）．省略時はランダム．
    */
   push(strength = 1, place = Math.random()): void {
+    if (this.#isDisposed) {
+      return;
+    }
     assertFinite(strength, "strength");
     const safePlace = clampUnit(place, "place");
-    if (this.#isDisposed || this.#isReduced()) {
+    if (this.#isReduced()) {
       return;
     }
     this.#injectWave(safePlace, strength * WAVE_BASE_SPEED);
@@ -738,6 +746,7 @@ export class Swell {
     if (this.#isDisposed) {
       return;
     }
+    const wasReduced = this.#isReduced();
     if (settings.fill !== undefined) {
       this.#fills = normalizeFills(settings.fill);
     }
@@ -772,9 +781,14 @@ export class Swell {
     this.#layerCount = this.#resolveLayerCount();
     this.#level.setSpring({ response: this.#response, dampingRatio: this.#dampingRatio });
     this.#updateWaveSprings();
-    this.#draw(0);
 
-    if (this.#sway > 0 && this.#isVisible && !this.#isReduced()) {
+    if (this.#isReduced()) {
+      this.#applyReducedTransition(!wasReduced);
+      return;
+    }
+
+    this.#draw(0);
+    if (this.#sway > 0 && this.#isVisible) {
       this.#wake();
     }
   }
@@ -882,6 +896,25 @@ export class Swell {
     const clampedProgress =
       progress !== undefined ? Math.min(Math.max(progress, 0), 1) : undefined;
 
+    if (this.#style === "overscroll") {
+      if (
+        !fromDomEvent &&
+        !this.#isPulling &&
+        !this.#isReduced() &&
+        clampedProgress !== undefined
+      ) {
+        const scaled = Math.abs(deltaPx * this.#sensitivity);
+        if (clampedProgress <= 0 && deltaPx < 0) {
+          this.#impulseOverscroll(true, scaled * COLLISION_OVERSCROLL_GAIN);
+          this.#wake();
+        } else if (clampedProgress >= 1 && deltaPx > 0) {
+          this.#impulseOverscroll(false, scaled * COLLISION_OVERSCROLL_GAIN);
+          this.#wake();
+        }
+      }
+      return;
+    }
+
     if (this.#isReduced()) {
       if (clampedProgress !== undefined) {
         this.#level.jumpTo(clampedProgress);
@@ -891,7 +924,6 @@ export class Swell {
       return;
     }
 
-    const prevTarget = this.#level.target;
     if (clampedProgress !== undefined) {
       this.#level.target = clampedProgress;
     }
@@ -913,14 +945,32 @@ export class Swell {
       this.#injectWave(0.5, clampMagnitude(accel * SCROLL_WAVE_GAIN, WAVE_BASE_SPEED * 0.6));
     }
 
-    if (!fromDomEvent && this.#style === "overscroll" && !this.#isPulling && clampedProgress !== undefined) {
-      if (clampedProgress <= 0 && (prevTarget > 0 || deltaPx < 0) && deltaPx < 0) {
-        this.#impulseOverscroll(true, Math.abs(scaled) * COLLISION_OVERSCROLL_GAIN);
-      } else if (clampedProgress >= 1 && (prevTarget < 1 || deltaPx > 0) && deltaPx > 0) {
-        this.#impulseOverscroll(false, Math.abs(scaled) * COLLISION_OVERSCROLL_GAIN);
-      }
-    }
+    this.#wake();
+  }
 
+  #resolveOverscrollSign(isStart: boolean): -1 | 0 | 1 {
+    if (this.#edge === "both") {
+      return isStart ? 1 : -1;
+    }
+    if (this.#edge === "top" || this.#edge === "left") {
+      return isStart ? 1 : 0;
+    }
+    return isStart ? 0 : 1;
+  }
+
+  #hasActiveWave(): boolean {
+    return this.#waves.some((wave) => !wave.isAtRest());
+  }
+
+  #setRubberBandOverscroll(sign: -1 | 1, excessPx: number): void {
+    this.#overscroll.current = sign * Math.min(excessPx, MAX_OVERSCROLL_PX);
+    this.#overscroll.target = 0;
+    this.#overscroll.velocity = 0;
+    if (this.#edge === "both") {
+      this.#lastEdgeSign = sign;
+    }
+    this.#draw(0);
+    this.#notify();
     this.#wake();
   }
 
@@ -928,20 +978,12 @@ export class Swell {
     if (magnitude <= 0 || this.#isReduced() || this.#isPulling) {
       return;
     }
-    const dir =
-      this.#edge === "both"
-        ? isStart
-          ? 1
-          : -1
-        : this.#edge === "top" || this.#edge === "left"
-          ? isStart
-            ? 1
-            : 0
-          : isStart
-            ? 0
-            : 1;
+    const dir = this.#resolveOverscrollSign(isStart);
     if (dir === 0) {
       return;
+    }
+    if (this.#edge === "both") {
+      this.#lastEdgeSign = dir;
     }
     const impulse = Math.min(magnitude, MAX_OVERSCROLL_IMPULSE);
     this.#overscroll.velocity = clampMagnitude(
@@ -964,21 +1006,27 @@ export class Swell {
     const prevPos = this.#lastScrollPos;
     const deltaPx = metrics.pos - prevPos;
     this.#lastScrollPos = metrics.pos;
-    const progress =
-      this.#style === "meniscus" && metrics.maxScroll > 0
-        ? Math.min(Math.max(metrics.pos / metrics.maxScroll, 0), 1)
-        : undefined;
-    if (this.#style === "overscroll" && !this.#isPulling) {
+
+    if (this.#style === "overscroll") {
+      if (this.#isPulling || this.#isReduced()) {
+        return;
+      }
       if (metrics.pos < 0) {
-        this.#overscroll.jumpTo(Math.min(-metrics.pos, MAX_OVERSCROLL_PX));
+        const sign = this.#resolveOverscrollSign(true);
+        if (sign !== 0) {
+          this.#setRubberBandOverscroll(sign, -metrics.pos);
+        }
       } else if (metrics.maxScroll > 0 && metrics.pos > metrics.maxScroll) {
-        const sign = this.#edge === "both" ? -1 : 1;
-        this.#overscroll.jumpTo(sign * Math.min(metrics.pos - metrics.maxScroll, MAX_OVERSCROLL_PX));
+        const sign = this.#resolveOverscrollSign(false);
+        if (sign !== 0) {
+          this.#setRubberBandOverscroll(sign, metrics.pos - metrics.maxScroll);
+        }
       } else if (metrics.pos <= 0 && prevPos > 0 && deltaPx < 0) {
         this.#impulseOverscroll(
           true,
           Math.abs(deltaPx * this.#sensitivity) * COLLISION_OVERSCROLL_GAIN,
         );
+        this.#wake();
       } else if (
         metrics.maxScroll > 0 &&
         metrics.pos >= metrics.maxScroll &&
@@ -989,8 +1037,17 @@ export class Swell {
           false,
           Math.abs(deltaPx * this.#sensitivity) * COLLISION_OVERSCROLL_GAIN,
         );
+        this.#wake();
+      } else if (!this.#overscroll.isAtRest() || this.#hasActiveWave()) {
+        this.#wake();
       }
+      return;
     }
+
+    const progress =
+      this.#style === "meniscus" && metrics.maxScroll > 0
+        ? Math.min(Math.max(metrics.pos / metrics.maxScroll, 0), 1)
+        : undefined;
     this.#applyScroll(deltaPx, progress, true);
   };
 
@@ -1051,16 +1108,24 @@ export class Swell {
     this.#source.removeEventListener("wheel", this.#handleSourceWheel);
   }
 
+  #applyReducedTransition(forceNotify: boolean): void {
+    stopTask(this.#advance);
+    stopTask(this.#draw);
+    const prevProgress = this.progress;
+    const prevOverscroll = this.overscroll;
+    this.#snapReducedState();
+    this.#draw(0);
+    if (forceNotify || this.progress !== prevProgress || this.overscroll !== prevOverscroll) {
+      this.#notify();
+    }
+  }
+
   #handleMotionPreferenceChange(): void {
     if (this.#isDisposed) {
       return;
     }
     if (this.#isReduced()) {
-      stopTask(this.#advance);
-      stopTask(this.#draw);
-      this.#snapReducedState();
-      this.#draw(0);
-      this.#notify();
+      this.#applyReducedTransition(true);
       return;
     }
     if (this.#sway > 0 && this.#isVisible) {
@@ -1085,11 +1150,17 @@ export class Swell {
     if (this.#edge !== "both") {
       return this.#edge;
     }
+    if (this.#overscroll.current > 0) {
+      this.#lastEdgeSign = 1;
+    } else if (this.#overscroll.current < 0) {
+      this.#lastEdgeSign = -1;
+    }
+    const sign = this.#lastEdgeSign;
     return this.#axis === "x"
-      ? this.#overscroll.current >= 0
+      ? sign > 0
         ? "left"
         : "right"
-      : this.#overscroll.current >= 0
+      : sign > 0
         ? "top"
         : "bottom";
   }

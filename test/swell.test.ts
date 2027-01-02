@@ -312,24 +312,40 @@ test("scroll / wheel イベント自動応答と overscroll の境界衝突・�
   assert.equal(reading.progress, 0.5);
 
   // overscroll は中間スクロールでは発火せず，始端／終端 wheel と境界衝突に反応する．
-  const { swell: list, container: scroller } = createStage({
+  const { swell: list, container: scroller, context: listContext } = createStage({
     style: "overscroll",
     edge: "both",
     axis: "y",
     source: "self",
   });
 
-  // スクロール中央では overscroll しない．
+  // スクロール中央（DOM scroll と手動 scroll）では波・傾き・progress・フレーム予約が発生しない．
+  const fillsBeforeMid = listContext.fillCount;
   scroller.scrollTop = 300;
   scroller.dispatchEvent(new Event("scroll"));
-  advanceFrame();
+  scroller.scrollTop = 200;
+  scroller.dispatchEvent(new Event("scroll"));
+  assert.equal(list.progress, 0);
   assert.equal(list.overscroll, 0);
-  runUntilIdle();
+  assert.equal(listContext.fillCount, fillsBeforeMid);
+  assert.equal(countPendingFrames(), 0);
 
-  // 始端で上向き wheel すると正方向（top）にせり出し，反対側（負）へ飛び出さず 0 へ戻る．
+  list.scroll(120, 0.5);
+  assert.equal(list.progress, 0);
+  assert.equal(list.overscroll, 0);
+  assert.equal(listContext.fillCount, fillsBeforeMid);
+  assert.equal(countPendingFrames(), 0);
+
+  // 中間から始端へ衝突するとトップ側インパルスが立ち，静止して 0 へ戻る．
   scroller.scrollTop = 0;
   scroller.dispatchEvent(new Event("scroll"));
+  advanceFrame();
+  assert.ok(list.overscroll > 0);
   runUntilIdle();
+  assert.equal(list.overscroll, 0);
+  assert.equal(countPendingFrames(), 0);
+
+  // 始端で上向き wheel すると正方向（top）にせり出し，反対側（負）へ飛び出さず 0 へ戻る．
   const wheelUp = new Event("wheel");
   Object.defineProperty(wheelUp, "deltaY", { value: -120 });
   scroller.dispatchEvent(wheelUp);
@@ -342,10 +358,11 @@ test("scroll / wheel イベント自動応答と overscroll の境界衝突・�
   runUntilIdle();
   assert.equal(list.overscroll, 0);
 
-  // 終端で下向き wheel すると負方向（bottom）にせり出し，0 へ収束する．
+  // 終端へ移動後に下向き wheel すると負方向（bottom）にせり出し，0 へ収束する．
   scroller.scrollTop = 600;
   scroller.dispatchEvent(new Event("scroll"));
   runUntilIdle();
+  assert.equal(countPendingFrames(), 0);
   const wheelDown = new Event("wheel");
   Object.defineProperty(wheelDown, "deltaY", { value: 120 });
   scroller.dispatchEvent(wheelDown);
@@ -354,6 +371,76 @@ test("scroll / wheel イベント自動応答と overscroll の境界衝突・�
   runUntilIdle();
   assert.equal(list.overscroll, 0);
   assert.equal(countPendingFrames(), 0);
+});
+
+test("ラバーバンド超過（pos < 0 / > maxScroll）の片辺フィルタと復帰，終端 release 時の辺維持が保たれる", () => {
+  // 両端ラバーバンド超過後に通常範囲へ戻すと target = 0 により必ず 0 へ収束する．
+  const { swell: both, container: bothBox } = createStage({
+    style: "overscroll",
+    edge: "both",
+    axis: "y",
+    source: "self",
+  });
+  bothBox.scrollTop = -32;
+  bothBox.dispatchEvent(new Event("scroll"));
+  assert.equal(both.overscroll, 32);
+  bothBox.scrollTop = 0;
+  bothBox.dispatchEvent(new Event("scroll"));
+  runUntilIdle();
+  assert.equal(both.overscroll, 0);
+  assert.equal(countPendingFrames(), 0);
+
+  bothBox.scrollTop = 628;
+  bothBox.dispatchEvent(new Event("scroll"));
+  assert.equal(both.overscroll, -28);
+  bothBox.scrollTop = 600;
+  bothBox.dispatchEvent(new Event("scroll"));
+  runUntilIdle();
+  assert.equal(both.overscroll, 0);
+  assert.equal(countPendingFrames(), 0);
+
+  // 片辺指定では反対側のラバーバンド超過を無視する．
+  const bottomOnly = createStage({ style: "overscroll", edge: "bottom", source: "self" });
+  bottomOnly.container.scrollTop = -30;
+  bottomOnly.container.dispatchEvent(new Event("scroll"));
+  assert.equal(bottomOnly.swell.overscroll, 0);
+  assert.equal(bottomOnly.context.fillCount, 0);
+  assert.equal(countPendingFrames(), 0);
+  bottomOnly.container.scrollTop = 625;
+  bottomOnly.container.dispatchEvent(new Event("scroll"));
+  assert.equal(bottomOnly.swell.overscroll, 25);
+  bottomOnly.container.scrollTop = 600;
+  bottomOnly.container.dispatchEvent(new Event("scroll"));
+  runUntilIdle();
+  assert.equal(bottomOnly.swell.overscroll, 0);
+
+  const topOnly = createStage({ style: "overscroll", edge: "top", source: "self" });
+  topOnly.container.scrollTop = 630;
+  topOnly.container.dispatchEvent(new Event("scroll"));
+  assert.equal(topOnly.swell.overscroll, 0);
+  assert.equal(topOnly.context.fillCount, 0);
+  assert.equal(countPendingFrames(), 0);
+
+  // edge: "both" で負の pull 後に release() すると，overscroll が 0 に到達した後の残留波も終端辺を保つ．
+  const releaseY = createStage({ style: "overscroll", edge: "both", axis: "y", source: null });
+  releaseY.swell.pull(-60, 0.5);
+  releaseY.context.transforms = [];
+  releaseY.swell.release();
+  runUntilIdle();
+  assert.ok(releaseY.context.transforms.length > 0);
+  for (const transform of releaseY.context.transforms) {
+    assert.deepEqual(transform, [0, -1, 1, 0, 0, 200]);
+  }
+
+  const releaseX = createStage({ style: "overscroll", edge: "both", axis: "x", source: null });
+  releaseX.swell.pull(-55, 0.5);
+  releaseX.context.transforms = [];
+  releaseX.swell.release();
+  runUntilIdle();
+  assert.ok(releaseX.context.transforms.length > 0);
+  for (const transform of releaseX.context.transforms) {
+    assert.deepEqual(transform, [-1, 0, 0, 1, 320, 0]);
+  }
 });
 
 test("sway > 0 は画面内で動き続け，画面外または sway = 0 で静止停止する", () => {
@@ -415,6 +502,19 @@ test("prefersReducedMotion と設定変更時に波・傾き・sway が停止し
     listener({ matches: false });
   }
   assert.ok(countPendingFrames() > 0);
+
+  // configure({ respectReducedMotion: true }) でも即時スナップ・通知・ループ停止する．
+  swell.configure({ respectReducedMotion: false });
+  reducedMotion.matches = true;
+  const snapped: SwellState[] = [];
+  swell.onUpdate((state) => snapped.push(state));
+  swell.to(0.9);
+  advanceFrame();
+  assert.ok(countPendingFrames() > 0);
+  swell.configure({ respectReducedMotion: true });
+  assert.equal(swell.progress, 0.9);
+  assert.equal(countPendingFrames(), 0);
+  assert.equal(snapped.at(-1)?.progress, 0.9);
 });
 
 test("非有限値に対して to/set/pull/push/configure は RangeError，scroll は安全無視する", () => {
@@ -458,13 +558,17 @@ test("サイズ 0 からの復帰・refresh・dispose の冪等性と破棄後�
   assert.equal(container.style.isolation, "");
   assert.equal(container.style.position, "");
 
-  // 破棄後の操作・スクロールイベントは無害．
+  // 破棄後の操作・非有限値入力・スクロールイベントは無害．
   swell.to(0.9);
+  swell.to(Number.NaN);
   swell.set(0.1);
+  swell.set(Infinity);
   swell.scroll(200, 0.9);
   swell.pull(60, 0.5);
+  swell.pull(Number.NaN, Infinity);
   swell.release();
   swell.push(1, 0.5);
+  swell.push(Infinity, Number.NaN);
   swell.configure({ sway: 1 });
   swell.refresh();
   container.scrollTop = 400;
