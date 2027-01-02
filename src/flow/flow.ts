@@ -2,6 +2,7 @@
 // 先行する液滴と遅れて追従する液滴の 2 つを FluidSurface で融合させ，移動時のくびれと合流を表す．
 
 import { measureFrame, placeBackdrop, toLocalRect, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -189,6 +190,9 @@ export class Flow {
   readonly #stopReducedMotionWatch: () => void;
   readonly #lead: DropletState;
   readonly #trail: DropletState;
+  readonly #completion = new Completion(
+    () => !isDropletMoving(this.#lead) && !isDropletMoving(this.#trail),
+  );
   #options: FlowOptions = {};
   #activeElement: HTMLElement | null = null;
   #observedElement: HTMLElement | null = null;
@@ -242,6 +246,9 @@ export class Flow {
       if (!previous && droplets.every(({ blend }) => blend.target === 0 && blend.isAtRest())) {
         return;
       }
+      if (!options.immediate) {
+        this.#completion.begin();
+      }
       if (shouldJump) {
         this.#lead.blend.jumpTo(0);
         this.#trail.blend.jumpTo(0);
@@ -258,8 +265,12 @@ export class Flow {
     }
     // 同じ要素を選び直されても，行き先が変わらなければ起こさない．
     const isSameGoal = droplets.every((droplet) => isHeadingTo(droplet, rect));
-    if (element === previous && isSameGoal && !shouldJump) {
+    const isRepeated = element === previous && isSameGoal;
+    if (isRepeated && !shouldJump) {
       return;
+    }
+    if (!isRepeated && !options.immediate) {
+      this.#completion.begin();
     }
     const isInitialReveal = !previous && this.#lead.blend.current <= 0 && this.#trail.blend.current <= 0;
     if (shouldJump || isInitialReveal) {
@@ -326,12 +337,23 @@ export class Flow {
     this.#draw(0);
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 液体を消し，コンテナのスタイルと監視を元に戻す． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#stopReducedMotionWatch();

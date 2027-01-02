@@ -410,3 +410,32 @@ test("静止する最後の通知の中で結んだ糸も描く", async () => {
   fluid.dispose();
   expect(count === 1, `液体の数: ${count}`);
 });
+
+test("糸の伸び縮みの終わりを待て，動きを減らす設定でも1回だけ知らせる", async () => {
+  for (const isReduced of [false, true]) {
+    await window.setReducedMotion(isReduced);
+    try {
+      const stage = createBox(`${STAGE};position:relative`);
+      const first = createBox(`${CIRCLE};left:40px;top:40px`, stage);
+      const second = createBox(`${CIRCLE};left:110px;top:40px`, stage);
+      const fluid = createFluid(stage);
+      fluid.add(first);
+      fluid.add(second);
+      await waitUntilIdle();
+      let completions = 0;
+      fluid.onComplete(() => completions++);
+      expect(await fluid.settled(), "動いていないのに false です");
+      const motion = animate(second);
+      motion.to({ x: 300 });
+      await motion.settled();
+      expect(await fluid.settled(), "糸の終わりを待てません");
+      await waitUntilIdle();
+      expect(completions === 1, `動きを減らす設定 ${isReduced}: 知らせた回数 ${completions}`);
+      fluid.dispose();
+      motion.dispose();
+      stage.remove();
+    } finally {
+      await window.setReducedMotion(false);
+    }
+  }
+});

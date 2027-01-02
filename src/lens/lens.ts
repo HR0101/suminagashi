@@ -108,7 +108,7 @@ export class Lens {
       return;
     }
     this.#active.target = this.#limitIndex(index);
-    this.#stage.update();
+    this.#stage.move();
   }
 
   /** ポインタに近い位置（0〜count-1）を拡大する．null を渡すと元の大きさに戻す． */
@@ -125,7 +125,7 @@ export class Lens {
         this.#focus.jumpTo(this.#focus.target);
       }
     }
-    this.#stage.update();
+    this.#stage.move();
   }
 
   /** 選ばれている位置を変えずに，1回だけ動かす．"dock" では拡大し，ほかでは横に揺らす． */
@@ -143,7 +143,7 @@ export class Lens {
       this.#focus.jumpTo(this.#active.target);
       this.#presence.velocity += speed;
     }
-    this.#stage.update();
+    this.#stage.move();
   }
 
   /** 見た目の設定を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
@@ -169,6 +169,16 @@ export class Lens {
       focus: this.#hasFocus ? this.#focus.current : null,
       active: this.#stage.isRunning,
     };
+  }
+
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#stage.completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#stage.completion.onComplete(listener);
   }
 
   /** 描くのをやめ，要素のスタイルを元に戻す．以後の指示は無視される． */

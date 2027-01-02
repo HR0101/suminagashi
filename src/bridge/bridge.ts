@@ -8,6 +8,7 @@ import {
   type Backdrop,
   type LocalFrame,
 } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -692,6 +693,10 @@ export class Bridge {
   readonly #stepEdges: BridgeEdge[] = [];
   readonly #edges: BridgeEdge[] = [];
   readonly #exitingEdges: BridgeEdge[] = [];
+  readonly #completion = new Completion(
+    () => this.#hasArrived(),
+    () => [...this.#stepEdges, ...this.#edges].some((edge) => edge.pulses.length > 0),
+  );
   readonly #buffers: ScratchBuffers = {
     leftX: new Float64Array(SAMPLE_COUNT),
     leftY: new Float64Array(SAMPLE_COUNT),
@@ -784,7 +789,7 @@ export class Bridge {
     if (this.#isDisposed) {
       return;
     }
-    const immediate = Boolean(options.immediate) || this.#isReduced();
+    const immediate = Boolean(options.immediate);
     for (const element of this.#steps) {
       this.#unobserve(element);
     }
@@ -826,13 +831,7 @@ export class Bridge {
 
     const maxStep = Math.max(this.#steps.length - 1, 0);
     this.#step = Math.min(Math.max(this.#step, 0), maxStep);
-    if (immediate) {
-      this.#stepProgress.jumpTo(this.#step);
-      this.#draw(0);
-    } else {
-      this.#stepProgress.target = this.#step;
-      this.#wake();
-    }
+    this.#aimStep(immediate);
   }
 
   /**
@@ -847,13 +846,7 @@ export class Bridge {
     assertFinite(step, "step");
     const clamped = Math.min(Math.max(step, 0), Math.max(this.#steps.length - 1, 0));
     this.#step = clamped;
-    if (Boolean(options.immediate) || this.#isReduced()) {
-      this.#stepProgress.jumpTo(clamped);
-      this.#draw(0);
-      return;
-    }
-    this.#stepProgress.target = clamped;
-    this.#wake();
+    this.#aimStep(Boolean(options.immediate));
   }
 
   /**
@@ -872,18 +865,14 @@ export class Bridge {
     }
     const targetProgress = clampUnitOr(options.progress, 1);
     const id = options.id ?? `bridge-edge-${++this.#nextEdgeId}`;
-    const immediate = Boolean(options.immediate) || this.#isReduced();
+    const immediate = Boolean(options.immediate);
     const existing = this.#edges.find((candidate) => candidate.id === id);
     if (existing) {
       this.#updateEdge(existing, { from, to, ...options }, targetProgress, immediate);
     } else {
       this.#edges.push(this.#createEdge(id, from, to, options, targetProgress));
     }
-    if (immediate) {
-      this.#draw(0);
-    } else {
-      this.#wake();
-    }
+    this.#commit(immediate);
     return id;
   }
 
@@ -900,7 +889,7 @@ export class Bridge {
     }
     const byId = typeof target === "string";
     const options = byId ? (second as BridgeTransitionOptions | undefined) : third;
-    const immediate = Boolean(options?.immediate) || this.#isReduced();
+    const immediate = Boolean(options?.immediate);
     let removed = false;
     for (let index = this.#edges.length - 1; index >= 0; index--) {
       const edge = this.#edges[index]!;
@@ -917,11 +906,7 @@ export class Bridge {
     if (!removed) {
       return false;
     }
-    if (immediate) {
-      this.#draw(0);
-    } else {
-      this.#wake();
-    }
+    this.#commit(immediate);
     return true;
   }
 
@@ -939,7 +924,7 @@ export class Bridge {
         assertFinite(spec.progress, "progress");
       }
     }
-    const immediate = Boolean(options.immediate) || this.#isReduced();
+    const immediate = Boolean(options.immediate);
     const previous = [...this.#edges];
     const reused = new Set<BridgeEdge>();
     const nextEdges: BridgeEdge[] = [];
@@ -974,11 +959,7 @@ export class Bridge {
     this.#edges.length = 0;
     this.#edges.push(...nextEdges);
 
-    if (immediate) {
-      this.#draw(0);
-    } else {
-      this.#wake();
-    }
+    this.#commit(immediate);
   }
 
   /**
@@ -998,13 +979,13 @@ export class Bridge {
       return false;
     }
     const clamped = clamp01(progress);
-    if (Boolean(options.immediate) || this.#isReduced()) {
+    const immediate = Boolean(options.immediate);
+    if (immediate) {
       edge.progress.jumpTo(clamped);
-      this.#draw(0);
     } else {
       edge.progress.target = clamped;
-      this.#wake();
     }
+    this.#commit(immediate);
     return true;
   }
 
@@ -1046,6 +1027,7 @@ export class Bridge {
       }
     }
     if (added) {
+      this.#completion.begin(true);
       this.#wake();
     }
   }
@@ -1061,6 +1043,7 @@ export class Bridge {
     if (this.#isDisposed || !Number.isFinite(x) || !Number.isFinite(y)) {
       return;
     }
+    this.#completion.hold();
     const isReduced = this.#isReduced();
     const frame = measureFrame(this.#container);
     const style = this.#readStyle();
@@ -1120,6 +1103,7 @@ export class Bridge {
     if (this.#isDisposed || !this.#preview) {
       return;
     }
+    this.#completion.release();
     if (Boolean(options.immediate) || this.#isReduced()) {
       this.#unobserve(this.#preview.from);
       this.#preview = undefined;
@@ -1225,7 +1209,18 @@ export class Bridge {
     this.#preview = undefined;
     this.#step = 0;
     this.#stepProgress.jumpTo(0);
+    this.#completion.cancel();
     this.#context.clearRect(0, 0, this.#width, this.#height);
+  }
+
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
   }
 
   /** すべての監視・描画ループ・Canvas を解放し，コンテナのスタイルを元に戻す． */
@@ -1234,6 +1229,7 @@ export class Bridge {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#stopReducedMotionWatch();
@@ -1388,7 +1384,7 @@ export class Bridge {
   ): BridgeEdge {
     this.#observe(from);
     this.#observe(to);
-    const immediate = Boolean(options.immediate) || this.#isReduced();
+    const immediate = Boolean(options.immediate);
     const frame = measureFrame(this.#container);
     const geometry = buildElementCurve(
       from,
@@ -1456,6 +1452,43 @@ export class Bridge {
       edge.reach.target = 1;
       edge.progress.target = targetProgress;
     }
+  }
+
+  #aimStep(isImmediate: boolean): void {
+    if (isImmediate) {
+      this.#stepProgress.jumpTo(this.#step);
+    } else {
+      this.#stepProgress.target = this.#step;
+    }
+    this.#commit(isImmediate);
+  }
+
+  /** 変えた行き先へ動かす．動きを伴わない指定（immediate）では，その場で描くだけにする． */
+  #commit(isImmediate: boolean): void {
+    if (!isImmediate) {
+      this.#completion.beginIfMoving();
+      if (!this.#isReduced()) {
+        this.#wake();
+        return;
+      }
+      this.#settleForReducedMotion();
+    }
+    this.#draw(0);
+  }
+
+  #hasArrived(): boolean {
+    const isEdgeAtRest = (edge: BridgeEdge): boolean =>
+      edge.reach.isAtRest() &&
+      edge.progress.isAtRest() &&
+      edge.midX.isAtRest() &&
+      edge.midY.isAtRest();
+    return (
+      !this.#preview &&
+      this.#exitingEdges.length === 0 &&
+      this.#stepProgress.isAtRest() &&
+      this.#stepEdges.every(isEdgeAtRest) &&
+      this.#edges.every(isEdgeAtRest)
+    );
   }
 
   #wake(): void {

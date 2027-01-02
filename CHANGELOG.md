@@ -17,6 +17,9 @@
   - `suminagashi/drip`：落ちる雫と，入力中を示す点
 - `suminagashi/recipes`：UIデザインの名前（323種）に合うパターンを選んで付ける `attachLiquid` と，HTMLの属性からまとめて付ける `attachLiquidAll` を加えました．
 - `suminagashi/react`：上の機能に対応する9つのフック（`useBleed`，`useBlot`，`useCrest`，`useSeam`，`useWell`，`useLens`，`useWeir`，`useDrip`，`useLiquid`）を加えました．
+- 21種類のパターンと `attachLiquid` の戻り値：指示した動きの終わりを待つ `settled()` と，終わるたびに呼ばれる `onComplete()` を加えました．
+- `Blot.covered()`：墨が全体を覆うまで待てるようにしました．
+- `FluidSurface.hasSkipped`：動きを減らす設定のために，糸の伸び縮みを省いたかどうかがわかるようにしました．
 - `Swell.setSource()`：合わせるスクロールを，あとから替えられるようにしました．
 - `Well.cover()`：注目をやめて，全体を覆えるようにしました．
 
@@ -24,6 +27,7 @@
 
 - `animate`：`onStart` と `onComplete` は，`to` で始まった動きだけを知らせます．これまでは `set` だけでも `onComplete` が呼ばれ，`set` の直後に `to` を呼ぶと `onStart` が呼ばれませんでした．
 - `useTide`，`useVeil`：渡した値が前回から変わったときだけ反映します．戻り値の `open` などで動かした状態は，再レンダリングでは戻りません．
+- `createSwirl` と墨の8種類：途中で画面外に出ると，その場で止めずに結果の状態まで進めます．画面に戻っても，続きの動きは見せません．
 - `useVeil`：`edge` を変えると，作り直して反映します．これまでは無視していました．
 
 ### Fixed

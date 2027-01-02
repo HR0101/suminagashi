@@ -2,6 +2,7 @@
 // 両端オーバースクロール液面を背面 Canvas に描く．静止時は共有描画ループを完全に停止する．
 
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -537,6 +538,10 @@ export class Swell {
   readonly #pullPlace: SpringValue;
   readonly #waves: SpringValue[];
   readonly #listeners = new Set<SwellListener>();
+  readonly #completion = new Completion(
+    () => this.#level.isAtRest() && this.#overscroll.isAtRest(),
+    () => this.#waves.some((wave) => !wave.isAtRest()),
+  );
   readonly #topBuffer = new Float64Array(SEGMENT_COUNT + 1);
   readonly #bottomBuffer = new Float64Array(SEGMENT_COUNT + 1);
 
@@ -655,6 +660,7 @@ export class Swell {
     if (this.#isReduced()) {
       // 同じ値を渡されるたびに描き直したり，引いている途中の状態を消したりしない．
       if (this.#level.current !== clamped || this.#level.target !== clamped) {
+        this.#completion.begin();
         this.set(clamped);
       }
       return;
@@ -665,6 +671,7 @@ export class Swell {
       return;
     }
     this.#level.target = clamped;
+    this.#completion.begin();
     this.#injectWave(0.5, delta * WAVE_BASE_SPEED * 0.7);
     this.#wake();
   }
@@ -676,6 +683,7 @@ export class Swell {
     }
     const clamped = clampUnit(progress, "progress");
     this.#isPulling = false;
+    this.#completion.release();
     this.#level.jumpTo(clamped);
     this.#tilt.jumpTo(0);
     this.#activity.jumpTo(0);
@@ -707,6 +715,7 @@ export class Swell {
     assertFinite(amountPx, "amountPx");
     const safePlace = clampUnit(place, "place");
     this.#isPulling = true;
+    this.#completion.hold();
     const nextOverscroll = this.#edge === "both" ? amountPx : Math.max(amountPx, 0);
     if (nextOverscroll !== 0) {
       this.#lastEdgeSign = nextOverscroll > 0 ? 1 : -1;
@@ -723,6 +732,8 @@ export class Swell {
       return;
     }
     this.#isPulling = false;
+    this.#completion.release();
+    this.#completion.begin(true);
     const amount = this.#overscroll.current;
     const place = this.#pullPlace.current;
     this.#overscroll.target = 0;
@@ -753,6 +764,7 @@ export class Swell {
       return;
     }
     this.#injectWave(safePlace, strength * WAVE_BASE_SPEED);
+    this.#completion.begin(true);
     this.#wake();
   }
 
@@ -853,12 +865,23 @@ export class Swell {
     };
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 描画とすべてのイベント購読を解放し，コンテナのスタイルを元に戻す． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#unbindSource();
@@ -966,6 +989,7 @@ export class Swell {
 
     if (clampedProgress !== undefined) {
       this.#level.target = clampedProgress;
+      this.#completion.beginIfMoving();
     }
 
     const scaled = deltaPx * this.#sensitivity;
@@ -1037,6 +1061,7 @@ export class Swell {
     this.#overscroll.current = sign * Math.min(excessPx, MAX_OVERSCROLL_PX);
     this.#overscroll.target = 0;
     this.#overscroll.velocity = 0;
+    this.#completion.beginIfMoving();
     if (this.#edge === "both") {
       this.#lastEdgeSign = sign;
     }
@@ -1062,6 +1087,7 @@ export class Swell {
       MAX_OVERSCROLL_IMPULSE,
     );
     this.#overscroll.current = clampMagnitude(this.#overscroll.current, MAX_OVERSCROLL_PX);
+    this.#completion.beginIfMoving();
     this.#pullPlace.target = 0.5;
     this.#injectWave(0.5, -Math.min(magnitude * 0.25, WAVE_BASE_SPEED * 0.7));
   }

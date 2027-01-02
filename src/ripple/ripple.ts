@@ -1,6 +1,7 @@
 // ボタン・カード・リスト等のタップやホバーに反応して，有機的な墨滴・波紋・塗りを広げる．
 
 import { placeBackdrop, toLocalPoint, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -100,6 +101,10 @@ export class Ripple {
   readonly #backdrop: Backdrop;
   readonly #stopReducedMotionWatch: () => void;
   readonly #droplets: Droplet[] = [];
+  readonly #completion = new Completion(() =>
+    // 満ちたまま保つ波紋は，広がりきったときに終わりとする．ほかの波紋は，消えると取り除かれる．
+    this.#droplets.every(({ hold, radius, alpha }) => hold && radius.isAtRest() && alpha.isAtRest()),
+  );
   #fill: string | CanvasGradient | CanvasPattern = DEFAULT_FILL;
   #style: RippleStyle = DEFAULT_STYLE;
   #trigger: RippleTrigger = DEFAULT_TRIGGER;
@@ -196,6 +201,7 @@ export class Ripple {
       maxRadius: options.maxRadius,
       hold,
     });
+    this.#completion.begin();
     this.#wake();
   }
 
@@ -213,6 +219,7 @@ export class Ripple {
       droplet.hold = false;
       droplet.alpha.target = 0;
     }
+    this.#completion.beginIfMoving();
     this.#wake();
   }
 
@@ -224,6 +231,7 @@ export class Ripple {
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#droplets.length = 0;
+    this.#completion.cancel();
     this.#context.clearRect(0, 0, this.#width, this.#height);
   }
 
@@ -272,12 +280,23 @@ export class Ripple {
     }
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 波紋を消し，イベント購読とコンテナのスタイルを元に戻す． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#unbindListeners();

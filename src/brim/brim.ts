@@ -2,6 +2,7 @@
 // 角丸矩形の弧長パラメータ s ∈ [0, 1) で位置と内向き法線を求め，背面 Canvas の内周に沿って描画する．
 
 import { placeBackdrop, toLocalPoint, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue, type SpringValueOptions } from "../core/springValue.js";
@@ -121,6 +122,11 @@ export class Brim {
   readonly #backdrop: Backdrop;
   readonly #stopMotion: () => void;
   readonly #springs: SpringValue[];
+  // PULSE_I から後ろは，脈動と波のばね．
+  readonly #completion = new Completion(
+    () => this.#springs.every((spring, index) => index >= PULSE_I || spring.isAtRest()),
+    () => this.#springs.some((spring, index) => index >= PULSE_I && !spring.isAtRest()),
+  );
   readonly #baseX = new Float64Array(SAMPLES);
   readonly #baseY = new Float64Array(SAMPLES);
   readonly #normX = new Float64Array(SAMPLES);
@@ -268,6 +274,7 @@ export class Brim {
           : this.#origin;
     this.#springs[PULSE_I]!.velocity += clamped * PULSE_BOOST_SPEED;
     this.#wave(origin, clamped * PULSE_WAVE_SPEED);
+    this.#completion.begin(true);
     this.#wake();
   }
 
@@ -305,12 +312,23 @@ export class Brim {
     this.#onMotion();
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** ボーダーを消し，イベント購読・ループ・Backdrop を確実に解放する． */
   dispose(): void {
     if (this.#disposed) {
       return;
     }
     this.#disposed = true;
+    this.#completion.dispose();
     stopTask(this.#step);
     stopTask(this.#draw);
     this.#syncBind(false);
@@ -327,6 +345,7 @@ export class Brim {
   }
 
   #commit(): void {
+    this.#completion.beginIfMoving();
     if (this.#reduced()) {
       this.#snap();
       this.#draw(0);

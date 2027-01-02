@@ -5,6 +5,7 @@
 // どの揺れ方も境界線に沿った平均が0なので，波打っている間も，塗る面積は割合と一致する．
 
 import { placeBackdrop, readPixelRatio, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { Spring } from "../core/springSolver.js";
@@ -112,6 +113,13 @@ export class Tide {
   readonly #axis: TideAxis;
   readonly #boundaries: Boundary[] = [];
   readonly #listeners = new Set<TideListener>();
+  readonly #completion = new Completion(
+    () => this.#boundaries.every(({ position }) => position.isAtRest()),
+    // 揺らし続ける設定では波が消えないため，波が消えるのを待たない．
+    () =>
+      this.#sway === 0 &&
+      this.#boundaries.some(({ waves }) => waves.some((wave) => !wave.isAtRest())),
+  );
   #colors: readonly string[] = [];
   #sway = 0;
   #modes: WaveMode[] = [];
@@ -172,6 +180,7 @@ export class Tide {
     if (this.#isHeadingTo(positions)) {
       return;
     }
+    this.#completion.begin();
     if (prefersReducedMotion()) {
       this.#jumpTo(positions);
     } else {
@@ -206,6 +215,9 @@ export class Tide {
     }
     const after = this.#boundaries[index];
     const before = this.#boundaries[index - 1];
+    if (after || before) {
+      this.#completion.begin(true);
+    }
     if (after) {
       this.#disturb(after, place, PUSH_SPEED * strength);
     }
@@ -233,12 +245,23 @@ export class Tide {
     return () => this.#listeners.delete(listener);
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 境界線を消し，要素のスタイルを元に戻す．以後の指示は無視される． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#stopReducedMotionWatch();

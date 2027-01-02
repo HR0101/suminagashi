@@ -67,8 +67,7 @@ export class Bond {
   step(settings: BondSettings, deltaSeconds: number): boolean {
     if (this.#isNew) {
       // 加わった直後は，近くにあれば最初からつながった状態で始める．
-      this.settle(settings);
-      return false;
+      return this.settle(settings);
     }
     this.#measureGap();
     const isNear = this.#gap <= settings.mergeDistance;
@@ -94,14 +93,17 @@ export class Bond {
     return isReaching || (this.#isJoined && this.#hold < 1) || (this.#isJoined && !isNear);
   }
 
-  /** 途中の動きを省き，今の配置で静止したときの状態にする． */
-  settle(settings: BondSettings): void {
+  /** 途中の動きを省き，今の配置で静止したときの状態にする．加わったあとで糸の長さが変わった場合は true を返す． */
+  settle(settings: BondSettings): boolean {
     this.#measureGap();
+    const wasNew = this.#isNew;
+    const previousReach = this.#reach.current;
     this.#isNew = false;
     this.#hold = 1;
     this.#isJoined =
       this.#gap <= settings.mergeDistance && Math.min(this.shapeA.blend, this.shapeB.blend) > 0;
     this.#reach.jumpTo(this.#isJoined ? 1 : 0);
+    return !wasNew && this.#reach.current !== previousReach;
   }
 
   /** 糸が見える状態なら，両側から伸びる2本を書き込んで true を返す． */

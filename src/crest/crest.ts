@@ -197,6 +197,16 @@ export class Crest {
     };
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#stage.completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#stage.completion.onComplete(listener);
+  }
+
   /** 描くのをやめ，要素のスタイルを元に戻す．以後の指示は無視される． */
   dispose(): void {
     this.#stage.dispose();
@@ -217,7 +227,7 @@ export class Crest {
     this.#isSettled = this.#current.every(
       (value, index) => Math.abs(value - this.#target[index]!) <= SETTLE_EPSILON,
     );
-    this.#stage.update();
+    this.#stage.move();
   }
 
   #step(deltaSeconds: number): boolean {

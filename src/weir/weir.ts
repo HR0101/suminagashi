@@ -90,7 +90,7 @@ export class Weir {
     }
     this.#values = [...values];
     this.#aim();
-    this.#stage.update();
+    this.#stage.move();
   }
 
   /** 値を変えずに，液面を1回だけ揺らす．strength を負にすると，先に上へ動く． */
@@ -101,7 +101,7 @@ export class Weir {
     for (const level of this.#levels) {
       level.velocity -= PUSH_SPEED * clampFinite(strength, -4, 4, 1);
     }
-    this.#stage.update();
+    this.#stage.move();
   }
 
   /** 見た目や最大値を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
@@ -124,6 +124,16 @@ export class Weir {
       values: this.#levels.map((level) => this.#readLevel(level)),
       active: this.#stage.isRunning,
     };
+  }
+
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#stage.completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#stage.completion.onComplete(listener);
   }
 
   /** 描くのをやめ，要素のスタイルを元に戻す．以後の指示は無視される． */

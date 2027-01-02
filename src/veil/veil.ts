@@ -2,6 +2,7 @@
 // pull-to-refresh，スワイプドロワー，シート端のオーバースクロール，画面遷移カーテン等に使う．
 
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -86,6 +87,10 @@ export class Veil {
   readonly #pullPlace: SpringValue;
   readonly #waves: SpringValue[];
   readonly #listeners = new Set<VeilListener>();
+  readonly #completion = new Completion(
+    () => this.#progress.isAtRest() && this.#pullAmount.isAtRest(),
+    () => this.#waves.some((wave) => !wave.isAtRest()),
+  );
   #fill: string | CanvasGradient | CanvasPattern = DEFAULT_FILL;
   #tension = DEFAULT_TENSION;
   #response = DEFAULT_RESPONSE;
@@ -150,6 +155,7 @@ export class Veil {
     if (this.#isReduced()) {
       // 同じ値を渡されるたびに描き直したり，引いている途中の状態を消したりしない．
       if (this.#progress.current !== clamped || this.#progress.target !== clamped) {
+        this.#completion.begin();
         this.set(clamped);
       }
       return;
@@ -160,6 +166,7 @@ export class Veil {
       return;
     }
     this.#progress.target = clamped;
+    this.#completion.begin();
     this.#injectWave(0.5, delta * WAVE_BASE_SPEED * 0.8);
     this.#wake();
   }
@@ -171,6 +178,7 @@ export class Veil {
     }
     const clamped = clampUnit(progress, "progress");
     this.#isPulling = false;
+    this.#completion.release();
     this.#progress.target = clamped;
     this.#settle();
     this.#draw(0);
@@ -199,6 +207,7 @@ export class Veil {
     assertFinite(amountPx, "amountPx");
     const safePlace = clampUnit(place, "place");
     this.#isPulling = true;
+    this.#completion.hold();
     this.#pullAmount.jumpTo(Math.max(amountPx, 0));
     this.#pullPlace.jumpTo(safePlace);
     this.#draw(0);
@@ -210,6 +219,8 @@ export class Veil {
       return;
     }
     this.#isPulling = false;
+    this.#completion.release();
+    this.#completion.begin(true);
     const amount = this.#pullAmount.current;
     const place = this.#pullPlace.current;
     this.#pullAmount.target = 0;
@@ -235,6 +246,7 @@ export class Veil {
       return;
     }
     this.#injectWave(safePlace, strength * WAVE_BASE_SPEED);
+    this.#completion.begin(true);
     this.#wake();
   }
 
@@ -273,12 +285,23 @@ export class Veil {
     };
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 膜を消し，コンテナのスタイルと監視を元に戻す． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#stopReducedMotionWatch();

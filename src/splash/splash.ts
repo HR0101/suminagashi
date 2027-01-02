@@ -2,6 +2,7 @@
 // 格子計算を使わずに，ばね駆動の中心核・放射サテライト・解析的くびれブリッジ・涙滴で軽量に表現する．
 
 import { placeBackdrop, toLocalPoint, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -529,6 +530,7 @@ export class Splash {
   readonly #context: CanvasRenderingContext2D;
   readonly #backdrop: Backdrop;
   readonly #stopReducedMotionWatch: () => void;
+  readonly #completion = new Completion(() => !this.#hasVisibleState());
   readonly #events: SplashEvent[] = [];
   readonly #attract: AttractState;
 
@@ -609,6 +611,7 @@ export class Splash {
     const baseAngle =
       options.angle !== undefined && Number.isFinite(options.angle) ? options.angle : undefined;
 
+    this.#completion.begin();
     if (this.#events.length >= MAX_EVENTS) {
       this.#events.shift();
     }
@@ -695,6 +698,7 @@ export class Splash {
       return;
     }
     const attract = this.#attract;
+    this.#completion.hold();
     if (this.#isReduced()) {
       attract.active = true;
       attract.presence.jumpTo(1);
@@ -735,6 +739,7 @@ export class Splash {
       return;
     }
     attract.active = false;
+    this.#completion.release();
     const centerX = this.#width / 2;
     const centerY = this.#height / 2;
 
@@ -783,6 +788,7 @@ export class Splash {
           : this.#height / 2;
 
     attract.active = false;
+    this.#completion.release();
     if (this.#isReduced()) {
       attract.presence.jumpTo(0);
       attract.targetX.jumpTo(this.#width / 2);
@@ -811,6 +817,7 @@ export class Splash {
     attract.targetX.jumpTo(this.#width / 2);
     attract.targetY.jumpTo(this.#height / 2);
     attract.wobble.jumpTo(0);
+    this.#completion.cancel();
     this.#clearCanvas();
   }
 
@@ -880,12 +887,23 @@ export class Splash {
     }
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 飛沫と吸引を消し，イベント購読とコンテナのスタイルを元に戻す． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#unbindListeners();
