@@ -4,21 +4,30 @@ import { createElement, useRef, type ReactElement } from "react";
 import { renderToString } from "react-dom/server";
 import {
   useBead,
+  useBleed,
+  useBlot,
   useBridge,
   useBrim,
+  useCrest,
   useDrag,
+  useDrip,
   useFlow,
   useFluid,
   useFluidShape,
+  useLens,
+  useLiquid,
   useMotion,
   usePlume,
   useRipple,
+  useSeam,
   useSplash,
   useSwell,
   useSwirl,
   useTide,
   useVeil,
   useWake,
+  useWeir,
+  useWell,
 } from "../src/react/index.js";
 
 test("サーバー側では，画面がなくても失敗や警告なしでHTMLを出力する", () => {
@@ -44,6 +53,15 @@ test("サーバー側では，画面がなくても失敗や警告なしでHTML�
     useBridge(stage, { steps: [ref], step: 0, edges: [{ from: ref, to: stage }] });
     useSwell(stage, { style: "divider", source: stage });
     useSplash(ref, { style: "burst" });
+    useBleed(ref, { progress: 1 });
+    useBlot(stage, { progress: 0.5, origin: { x: 0, y: 0 } });
+    useCrest(stage);
+    useSeam(stage, { ratio: 0.4 });
+    useWell(stage, { open: true, target: ref });
+    useLens(stage, { count: 3, activeIndex: 1 });
+    useWeir(stage, { values: [1, 2] });
+    useDrip(ref, { style: "badge" });
+    useLiquid(stage, "tabs", { items: [ref], value: 0 });
     return createElement("div", { ref: stage }, createElement("div", { ref }, "墨"));
   }
   try {

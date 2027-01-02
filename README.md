@@ -6,7 +6,7 @@
 
 ## UI に合わせた液体パターンの選び方
 
-表1：suminagashi が提供する 13 種類の液体表現パターン
+表1：suminagashi が提供する 21 種類の液体表現パターン
 
 | パターン | 入口 | 向いている UI |
 | --- | --- | --- |
@@ -23,6 +23,15 @@
 | **Bridge（液橋・接続）** | `suminagashi/bridge` | ステッパー，ウィザード，タイムライン，ノードグラフ間の流体接続 |
 | **Swell（うねり・境界波）** | `suminagashi/swell` | スクロール連動の波形区切り，読書進捗メニスカス，マーブル背景，両端オーバースクロール |
 | **Splash（飛沫・着水）** | `suminagashi/splash` | いいね／達成の粘性飛沫，コンテナ外への余白飛び散り，Drag & Drop 吸引着水 |
+| **Bleed（滲み・線）** | `suminagashi/bleed` | 文章の行に沿うハイライト，下線，打ち消し線，見た目だけの黒塗り |
+| **Blot（染み・遷移）** | `suminagashi/blot` | 押した位置から広がる画面やカードの切り替え，背景の染み |
+| **Crest（波頭・波形）** | `suminagashi/crest` | 音声の入力レベル，再生中の波形，イコライザ風の棒 |
+| **Seam（継ぎ目・境界）** | `suminagashi/seam` | 分割画面や比較スライダーの，引くとたわむ境目 |
+| **Well（窪み・照光）** | `suminagashi/well` | 操作案内で対象だけを残して暗くする照明，選択中の要素の後ろの窪み |
+| **Lens（拡大・連珠）** | `suminagashi/lens` | カルーセルやページの位置を示す点，ドックの拡大 |
+| **Weir（堰・計量）** | `suminagashi/weir` | 小さな棒グラフ，折れ線，円弧のゲージ |
+| **Drip（滴り・輪跡）** | `suminagashi/drip` | バッジや通知から落ちる雫，入力中を示す3つの点 |
+| **Recipes（名前で選ぶ）** | `suminagashi/recipes` | UIデザインの名前から，上の 21 種類のうち合うものを選んで付けます（[使い方](#名前を指定して付けるrecipes)） |
 
 ## 試す
 
@@ -34,7 +43,7 @@ npm install
 npm run dev
 ```
 
-表示されたアドレスを開くと，カードやボタンが融合するデモに加えて，全 13 種類の液体パターン見本を1ページで操作できます．
+表示されたアドレスを開くと，カードやボタンが融合するデモに加えて，全 21 種類の液体パターン見本を1ページで操作できます．
 
 ## 要素を動かす
 
@@ -414,6 +423,226 @@ const splash = createSplash(card, { style: "burst", trigger: "drop", bleed: 16 }
 | `burst(x?, y?, options?)`，`attract(x, y)`，`release()`，`absorb(x?, y?, options?)`，`clear()` | 手動飛沫・吸引開始・吸い戻し・着水飛沫・全消去を行います（`activeCount`・`isAttracting` 参照可） |
 | `configure(options)`，`dispose()` | 設定更新と，イベント購読・ループ・Canvas の解放を行います |
 
+## 文章に墨を滲ませる（Bleed）
+
+```ts
+import { createBleed } from "suminagashi/bleed";
+
+const bleed = createBleed(paragraph, { style: "marker" });
+bleed.reveal();
+```
+
+文章を行ごとに分け，先頭の行から順に滲ませます．文章が折り返していても，太字やリンクを含んでいても使えます．
+
+> **注意**：`"redact"` の黒塗りは見た目だけです．文字はHTMLに残り，コピーや読み上げ，ソースの表示で読めます．個人情報や機密情報は，そもそもHTMLに含めないでください．
+
+表19：`createBleed` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style`，`fill` | `"marker"`（既定）／`"underline"`／`"strike"`／`"redact"` と，墨の色を指定します．`"redact"` だけは文字の手前に描きます |
+| `target`，`maxRects` | 対象の要素（既定は中のすべての文字）と，行数の上限（既定 `200`）です |
+| `thicknessRatio`，`roughness`，`progress`，`spring` | 線の太さ（行の高さに対する割合），縁の揺らぎ（px），最初の進捗，ばねの設定です |
+| `reveal()`，`clear()`，`setProgress(progress)` | 最後まで滲ませる，引く，途中まで滲ませる（`0..1`）操作です |
+| `refreshRects()` | 要素の大きさが変わらずに文章だけが変わったときに，行を測り直します |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+
+## 墨で覆う・現す（Blot）
+
+```ts
+import { createBlot } from "suminagashi/blot";
+
+const blot = createBlot(panel, { fill: "#14181c" });
+blot.spread({ x: 0.2, y: 0.8 });
+```
+
+指定した位置から墨が広がり，要素の中身を隅まで覆います．`reveal: true` では逆に，覆われた状態から始まり，広がった範囲の中身が現れます．覆っている間も，下のボタンやリンクは操作できます．押されたくない場合は，`inert` 属性などで操作を止めてください．
+
+表20：`createBlot` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style` | `"bleed"`（既定），円形の `"iris"`，濃さも変わる `"wash"`，途中までの染みになる `"stamp"` です |
+| `layer` | `"front"` は中身の手前，`"back"` は背景に描きます．既定は `"front"` で，`"stamp"` だけは `"back"` です |
+| `fill`，`reveal`，`origin`，`irregularity`，`progress`，`spring` | 色，現す向きにするか，広がり始める位置（`0..1`），輪郭の揺らぎ（既定 `0.08`），最初の進捗，ばねの設定です |
+| `spread(origin?)`，`retract(origin?)`，`setProgress(progress)`，`setOrigin(origin)` | 広げる，縮める，途中まで広げる，起点を変える操作です |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+
+## 値の列を波形で描く（Crest）
+
+```ts
+import { createCrest } from "suminagashi/crest";
+
+const crest = createCrest(recorder, { style: "bars", bands: 24 });
+crest.setValues([0.2, 0.8, 0.5]);
+```
+
+音声の取得は行いません．`AnalyserNode` などから得た値（`0..1`）を，変わるたびに渡してください．上がるときは速く，下がるときはゆっくり動きます．
+
+表21：`createCrest` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style`，`fill`，`bands` | `"ribbon"`（既定）／`"bars"`／`"mirror"`，色，横に並べる数（`3..256`，既定 `24`）です |
+| `attack`，`release`，`noiseGate`，`amplitude` | 上がる速さと下がる速さ，`0` とみなす大きさ，高さに対する波の大きさです |
+| `setValues(values)`，`setLevel(level)`，`clear()` | 値の列を渡す，1つの値を山の形で表す，`0` に戻す操作です |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+
+## 引くとたわむ境目を描く（Seam）
+
+```ts
+import { createSeam } from "suminagashi/seam";
+
+const seam = createSeam(splitPane, { ratio: 0.4 });
+seam.pull(18, 0.5);
+seam.release();
+```
+
+線だけを描き，左右の領域の大きさは変えません．領域の大きさを変えるときに，同じ比率を `setRatio` に渡してください．
+
+表22：`createSeam` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `axis`，`style`，`fill`，`thickness` | 領域を並べる向き（既定 `"x"`），`"bow"`（既定）／`"pinch"`／`"notch"`，色，線の太さです |
+| `ratio`，`maxDeflection`，`spread`，`spring` | 最初の位置（`0.05..0.95`），たわみの上限（既定 `28` px），たわむ範囲の広さ，ばねの設定です |
+| `setRatio(ratio, focus?)` | 位置を変えます．動いている間だけたわみます |
+| `pull(px, focus?)`，`release()`，`push(strength?, focus?)` | 引いたまま保つ，離して戻す，軽くはじいて震わせる操作です |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+
+## 対象に注目させる（Well）
+
+```ts
+import { createWell } from "suminagashi/well";
+
+const well = createWell(page, { style: "spotlight" });
+well.focusElement(saveButton);
+```
+
+対象の周りを暗くする照明（`"spotlight"`）と，対象の後ろの窪み（`"sink"`／`"crater"`）を描きます．開いたまま別の対象を指定すると，そこへ滑って移ります．暗くした部分の下も操作できるため，案内中に押されたくない場合は `inert` 属性などで止めてください．
+
+表23：`createWell` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style`，`fill`，`padding`，`radius` | `"spotlight"`（既定）／`"sink"`／`"crater"`，色，対象の周りの余白（既定 `10` px），角の丸み（既定 `12` px）です |
+| `open`，`spring` | 最初から開いておくかどうかと，ばねの設定です |
+| `focusElement(element)`，`focusRect(rect)` | 要素か，要素の中の範囲に注目させます |
+| `open()`，`clear()` | 最後に注目した範囲のまま開く，閉じる操作です |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+
+## 位置を点で示す（Lens）
+
+```ts
+import { createLens } from "suminagashi/lens";
+
+const lens = createLens(pager, { style: "worm", count: 5 });
+lens.setActive(2);
+```
+
+点は，要素の幅を等分した位置に描きます．ボタンなどの位置には合わせないため，重ねる場合は等間隔に並べてください．
+
+表24：`createLens` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style`，`fill`，`count`，`activeIndex` | 選択の印のない `"dock"`（既定），選ばれた点を濃くする `"pips"`，印が伸びて移る `"worm"`，色，点の数，最初の位置です |
+| `magnification`，`sigma`，`baseRadius`，`spring` | 拡大の倍率（既定 `1.65`），拡大が及ぶ広さ，点の半径（既定 `7` px），ばねの設定です |
+| `setActive(index)`，`setFocus(index \| null)` | 選ばれている位置を変える，指定した点の周りを拡大する操作です．どちらも小数を渡せます |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+
+## 小さなグラフを描く（Weir）
+
+```ts
+import { createWeir } from "suminagashi/weir";
+
+const weir = createWeir(card, { style: "bars", values: [24, 58, 42], maxValue: 100 });
+weir.setValues([82, 34, 91]);
+```
+
+動きの行き過ぎは小さく抑えてあり，既定では，動く途中でも `0` から最大値の範囲を超えて描きません．目盛りや数値は描かないため，文字でも値を示してください．
+
+表25：`createWeir` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style`，`fill`，`values` | `"bars"`（既定）／`"sparkline"`／先頭の値だけを表す `"arc"`，色，値の列（128個まで）です |
+| `maxValue`，`clampOvershoot`，`spring` | 満杯とみなす値（既定は列の中の最大値），範囲に収めるかどうか（既定 `true`），ばねの設定です |
+| `setValues(values)` | 値の列を変えます．空の配列を渡すと消えます |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+
+## 雫を落とす（Drip）
+
+```ts
+import { createDrip } from "suminagashi/drip";
+
+const drip = createDrip(badge, { style: "badge" });
+drip.drop();
+```
+
+表26：`createDrip` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style` | 落ちて広がる `"hang"`（既定），上端の水滴からちぎれて落ちる `"badge"`，跡が輪になる `"trace"`，点だけを使う `"typing"` です |
+| `fill`，`radius`，`gravity`，`traceDuration` | 色，雫の半径（既定 `7` px），落ちる加速度，跡が消えるまでの秒数（既定 `2.2`）です |
+| `drop(x?)`，`setTyping(isTyping)`，`clear()` | 横の位置（`0..1`）から落とす，入力中の点を出すか消すか，すべて消す操作です．雫は同時に8滴までです |
+| `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
+
+## 名前を指定して付ける（Recipes）
+
+```ts
+import { attachLiquid } from "suminagashi/recipes";
+
+attachLiquid(button, "button");
+attachLiquid(tabBar, "tabs", { items: "[role=tab]" });
+
+const usage = attachLiquid(meter, "usage-meter", { value: 30, max: 100 });
+usage.update({ value: 45 });
+```
+
+`"tabs"` や `"usage-meter"` などのUIデザインの名前（323種）に合うパターンを選び，要素に付けます．名前の一覧は `listLiquidDesigns()` で調べられます．一覧にない名前を渡すと，波紋（Ripple）になります．
+
+ボタンや入力欄などは，付けるだけで操作に反応します．一方，タブの項目や進捗の値のように，要素だけではわからない情報は渡す必要があります．
+
+表27：渡す情報と，付けたあとの動き
+
+| パターン | 渡すもの | 渡さない場合 |
+| --- | --- | --- |
+| Fluid，Flow，Bridge，Lens | `items`（項目の要素の一覧か，CSSセレクタ） | 何も描かず，コンソールに警告を出します |
+| Tide，Weir | `value` か `values` | 何も描きません |
+| Crest | `value` か `values` | 無音の状態で描きます |
+| Well | `items`（押すたびに次の項目へ移る） | 中央を残して暗くします |
+| Bead | 不要（中のチェックボックスやスライダーに合わせて動く） | 入力欄がなければ，押すたびに切り替わります |
+| Swirl | 不要（進捗を示すときは `value`） | 待機中を示す動きを続けます |
+| Swell | 不要（要素自身か，囲む要素か，ページのスクロールに合わせて動く） | 進捗を自分で決めるときは `value` を渡します |
+| そのほか | 不要 | 押す，ポインタを重ねる，入力欄を選ぶ，境目を引くなどの操作に反応します |
+
+表28：`attachLiquid` の設定と，戻り値の機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `value`，`max` | 割合を表す型では `0..max`（既定の `max` は `1`），項目を選ぶ型では項目の番号（`0` から）です |
+| `values`，`items` | 値の列と，項目の一覧です |
+| `pattern`，`style`，`fill` | 名前から選ばずにパターンを指定する設定と，スタイル，色です |
+| `autoBind` | `false` にすると，操作に反応しなくなります．既定は `true` です |
+| `trigger(value?)` | 1回動かします．データを表す型で値を省くと，値を変えずに揺らします |
+| `update(changes)`，`clear()` | `value`，`values`，`max`，`items` を変える操作と，最後に渡した状態へ戻す操作です |
+| `instance`，`dispose()` | パターン固有の操作をするための本体と，片付けです |
+
+HTMLの属性だけでも付けられます．`attachLiquidAll()` が，`data-suminagashi` を持つ要素をまとめて探します．
+
+```html
+<nav data-suminagashi="tabs" data-suminagashi-items="button">…</nav>
+<div data-suminagashi="sparkline-chart" data-suminagashi-values="3, 5, 4"></div>
+```
+
+使える属性は `-items`，`-value`，`-values`，`-max`，`-pattern`，`-style`，`-fill` です．
+
+- **読み込むサイズ**：名前に合わせて選べるよう，21種類すべてを読み込みます（圧縮後で約58KB）．使うパターンが決まっている場合は，`suminagashi/ripple` などを直接使うと小さく済みます．
+- **`<input>` や `<img>`**：中に描けないため，囲む要素に付けてください．
+- **境目（Seam）の位置**：引いてもたわむだけで，位置は変わりません．位置を変えるときは `update({ value })` を呼んでください．
+
 ## Reactで使う
 
 ```tsx
@@ -443,7 +672,7 @@ function Stage() {
 
 動きは要素に直接書き込むため，アニメーション中に再レンダリングは起こりません．
 
-表19：フックの一覧
+表29：フックの一覧
 
 | 名前 | 内容 |
 | --- | --- |
@@ -463,6 +692,15 @@ function Stage() {
 | `useBridge(ref, options)` | ステッパーやノード間を結ぶ毛管液橋を描きます．`steps`/`edges` に ref を渡せます |
 | `useSwell(ref, options)` | スクロール連動の波形区切り・メニスカス・マーブル・過引張り液面を描きます．`source` に ref も渡せます |
 | `useSplash(ref, options)` | クリックやドロップ吸引着水に反応する粘性飛沫を描きます |
+| `useBleed(ref, options)`，`useBlot(ref, options)` | `progress` が変わると，文章の滲みや，覆う墨が続けて動きます |
+| `useCrest(ref, options)` | 波形を描きます．値は，戻り値の `current` から `setValues` で渡します |
+| `useSeam(ref, options)`，`useLens(ref, options)` | `ratio` や `activeIndex` が変わると，境目や点が動きます |
+| `useWell(ref, options)` | `open` が `true` の間，`target` の要素（ref も可）に注目させます |
+| `useWeir(ref, options)` | `values` や `maxValue` が変わると，グラフが動きます |
+| `useDrip(ref, options)` | 雫を描きます．戻り値の `current` から `drop` を呼びます |
+| `useLiquid(ref, design, options)` | 名前を指定して付けます．`value`，`values`，`max`，`items` が変わると続けて動き，それ以外が変わると付け直します |
+
+`useBleed` から `useLiquid` までは，渡した値が前回から変わったときだけ反映します．戻り値から直接動かした状態は，再レンダリングでは戻りません．
 
 Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](docs/frameworks.md) を参照してください．
 
@@ -483,7 +721,7 @@ Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](d
 
 ## 構成
 
-表20：フォルダと役割
+表30：フォルダと役割
 
 | 場所 | 役割 |
 | --- | --- |
@@ -501,13 +739,22 @@ Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](d
 | `src/bridge` | ステッパー・ノード間の毛管液橋接続 |
 | `src/swell` | スクロール連動の波形区切り・メニスカス・マーブル・オーバースクロール |
 | `src/splash` | 粘性飛沫・花開き・Drag & Drop 吸引着水 |
+| `src/bleed` | 文章の行に沿うハイライト・下線・打ち消し線・黒塗り |
+| `src/blot` | 指定した位置から広がり，中身を覆う・現す墨 |
+| `src/crest` | 値の列を表す波形と棒 |
+| `src/seam` | 引くとたわむ境目 |
+| `src/well` | 対象に注目させる照明と窪み |
+| `src/lens` | 位置を示す点とドックの拡大 |
+| `src/weir` | 棒グラフ・折れ線・円弧のゲージ |
+| `src/drip` | 落ちる雫と，入力中を示す点 |
+| `src/recipes` | UIデザインの名前とパターンの対応表と，名前を指定して付ける機能 |
 | `src/react` | React用のフック |
 | `demo` | 手元で操作できるデモ |
 | `bench` | 実際のChromeで負荷を測るページ |
 
 ## 開発用のコマンド
 
-表21：コマンド
+表31：コマンド
 
 | コマンド | 内容 |
 | --- | --- |

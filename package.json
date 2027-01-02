@@ -90,6 +90,42 @@
       "types": "./dist/splash/index.d.ts",
       "import": "./dist/splash/index.js"
     },
+    "./bleed": {
+      "types": "./dist/bleed/index.d.ts",
+      "import": "./dist/bleed/index.js"
+    },
+    "./blot": {
+      "types": "./dist/blot/index.d.ts",
+      "import": "./dist/blot/index.js"
+    },
+    "./crest": {
+      "types": "./dist/crest/index.d.ts",
+      "import": "./dist/crest/index.js"
+    },
+    "./seam": {
+      "types": "./dist/seam/index.d.ts",
+      "import": "./dist/seam/index.js"
+    },
+    "./well": {
+      "types": "./dist/well/index.d.ts",
+      "import": "./dist/well/index.js"
+    },
+    "./lens": {
+      "types": "./dist/lens/index.d.ts",
+      "import": "./dist/lens/index.js"
+    },
+    "./weir": {
+      "types": "./dist/weir/index.d.ts",
+      "import": "./dist/weir/index.js"
+    },
+    "./drip": {
+      "types": "./dist/drip/index.d.ts",
+      "import": "./dist/drip/index.js"
+    },
+    "./recipes": {
+      "types": "./dist/recipes/index.d.ts",
+      "import": "./dist/recipes/index.js"
+    },
     "./react": {
       "types": "./dist/react/index.d.ts",
       "import": "./dist/react/index.js"

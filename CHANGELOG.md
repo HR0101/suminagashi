@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- 墨の表現を8種類加えました．
+  - `suminagashi/bleed`：文章の行に沿うハイライト，下線，打ち消し線，見た目だけの黒塗り
+  - `suminagashi/blot`：指定した位置から広がり，中身を覆う・現す墨
+  - `suminagashi/crest`：渡した値の列を表す波形と棒
+  - `suminagashi/seam`：引くとたわむ境目
+  - `suminagashi/well`：対象に注目させる照明と窪み
+  - `suminagashi/lens`：位置を示す点とドックの拡大
+  - `suminagashi/weir`：棒グラフ，折れ線，円弧のゲージ
+  - `suminagashi/drip`：落ちる雫と，入力中を示す点
+- `suminagashi/recipes`：UIデザインの名前（323種）に合うパターンを選んで付ける `attachLiquid` と，HTMLの属性からまとめて付ける `attachLiquidAll` を加えました．
+- `suminagashi/react`：上の機能に対応する9つのフック（`useBleed`，`useBlot`，`useCrest`，`useSeam`，`useWell`，`useLens`，`useWeir`，`useDrip`，`useLiquid`）を加えました．
+
+### Fixed
+
+- `createSwell`：`source` に要素自身を指定したとき，波形や液面が中身と一緒に流れて見えなくなる不具合を直しました．
+
 ## [0.1.0] - 2027-01-02
 
 最初の版です．APIは今後変わる可能性があります．

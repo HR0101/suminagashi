@@ -6,19 +6,34 @@ import type { Fluid } from "../../src/fluid/index.js";
 import type { Tide } from "../../src/tide/index.js";
 import {
   useBead,
+  useBleed,
+  useBlot,
   useBridge,
   useBrim,
   useDrag,
   useFluid,
   useFluidShape,
+  useLens,
+  useLiquid,
   useMotion,
   usePlume,
+  useSeam,
   useSplash,
   useSwell,
   useSwirl,
   useTide,
   useWake,
+  useWeir,
+  useWell,
 } from "../../src/react/index.js";
+import type { Bleed } from "../../src/bleed/index.js";
+import type { Blot } from "../../src/blot/index.js";
+import type { Flow } from "../../src/flow/index.js";
+import type { Lens } from "../../src/lens/index.js";
+import type { LiquidAttachment } from "../../src/recipes/index.js";
+import type { Seam } from "../../src/seam/index.js";
+import type { Weir } from "../../src/weir/index.js";
+import type { Well } from "../../src/well/index.js";
 import type { Swell } from "../../src/swell/index.js";
 import type { Swirl } from "../../src/swirl/index.js";
 import type { Bead } from "../../src/bead/index.js";
@@ -397,4 +412,163 @@ testReact("新8パターンのReactフックがStrictModeで同期更新・静�
   root.unmount();
   await waitFrames(3);
   expect(document.querySelectorAll("canvas").length === 0 && !isLoopRunning(), "アンマウント後に Canvas またはループが残っています");
+});
+
+type Handle<T> = React.RefObject<T | null>;
+
+testReact("墨のパターンも，渡した値が変わると続けて動き，同じ値なら手元の変化を戻さない", async (mount) => {
+  const handles = {} as {
+    bleed: Handle<Bleed>;
+    blot: Handle<Blot>;
+    seam: Handle<Seam>;
+    lens: Handle<Lens>;
+    weir: Handle<Weir>;
+  };
+  let setPhase = (_phase: number): void => {};
+  let rerender = (_count: number): void => {};
+  function Showcase(): ReactElement {
+    const [phase, updatePhase] = useState(0);
+    const [count, updateCount] = useState(0);
+    setPhase = updatePhase;
+    rerender = updateCount;
+    const refs = [useRef(null), useRef(null), useRef(null), useRef(null), useRef(null)] as const;
+    const isFirst = phase === 0;
+    handles.bleed = useBleed(refs[0], { progress: isFirst ? 0 : 0.6 });
+    handles.blot = useBlot(refs[1], { progress: isFirst ? 0 : 0.4, origin: { x: 0.1, y: 0.1 } });
+    handles.seam = useSeam(refs[2], { ratio: isFirst ? 0.5 : 0.8 });
+    handles.lens = useLens(refs[3], { count: isFirst ? 3 : 6, activeIndex: isFirst ? 0 : 5 });
+    handles.weir = useWeir(refs[4], { values: [isFirst ? 10 : 90], maxValue: 100 });
+    return (
+      <div data-count={count}>
+        {refs.map((ref, index) => (
+          <div key={index} ref={ref} style={{ width: 240, height: 60 }}>墨</div>
+        ))}
+      </div>
+    );
+  }
+  const read = (): string => {
+    const { bleed, blot, seam, lens, weir } = handles;
+    return [
+      bleed.current!.getSnapshot().progress,
+      blot.current!.getSnapshot().progress,
+      seam.current!.getSnapshot().ratio,
+      lens.current!.getSnapshot().activeIndex,
+      weir.current!.getSnapshot().values[0]!,
+    ].map((value) => value.toFixed(1)).join();
+  };
+  const root = mount(<Showcase />);
+  await waitUntilIdle();
+  expect(read() === "0.0,0.0,0.5,0.0,0.1", `最初: ${read()}`);
+  const first = handles.weir.current;
+  flushSync(() => setPhase(1));
+  await waitFrames(3);
+  const middle = handles.weir.current!.getSnapshot().values[0]!;
+  expect(middle > 0.1 && middle < 0.9, `途中の値: ${middle}`);
+  await waitUntilIdle();
+  expect(read() === "0.6,0.4,0.8,5.0,0.9", `変えたあと: ${read()}`);
+  expect(handles.weir.current === first, "作り直されています");
+
+  // 戻り値から直接動かしたあと，値を変えずに再レンダリングする．
+  handles.bleed.current!.reveal();
+  handles.blot.current!.spread({ x: 1, y: 1 });
+  handles.seam.current!.pull(12);
+  handles.lens.current!.setActive(2);
+  handles.weir.current!.setValues([50]);
+  await waitUntilIdle();
+  flushSync(() => rerender(1));
+  await waitUntilIdle();
+  expect(read() === "1.0,1.0,0.8,2.0,0.5", `再レンダリングのあと: ${read()}`);
+  expectClose(handles.seam.current!.getSnapshot().deflection, 12, 0.1, "引いたままのたわみ");
+  root.unmount();
+  await waitFrames(3);
+  expect(document.querySelector("canvas") === null && !isLoopRunning(), "片付けが終わっていない");
+});
+
+testReact("照明は，open と target の ref に合わせて開き，移り，閉じる", async (mount) => {
+  let well: Handle<Well> | undefined;
+  let update = (_state: { open: boolean; step: number }): void => {};
+  function Tour(): ReactElement {
+    const stage = useRef<HTMLDivElement>(null);
+    const first = useRef<HTMLDivElement>(null);
+    const second = useRef<HTMLDivElement>(null);
+    const [{ open, step }, setState] = useState({ open: false, step: 0 });
+    update = setState;
+    well = useWell(stage, { open, target: step === 0 ? first : second, padding: 0 });
+    return (
+      <div ref={stage} style={{ position: "relative", width: 400, height: 200 }}>
+        <div ref={first} style={{ position: "absolute", left: 20, top: 30, width: 50, height: 40 }} />
+        <div ref={second} style={{ position: "absolute", left: 300, top: 90, width: 80, height: 60 }} />
+      </div>
+    );
+  }
+  const read = (): string => {
+    const { depth, rect } = well!.current!.getSnapshot();
+    return [depth, rect.x, rect.y, rect.width, rect.height].map(Math.round).join();
+  };
+  const root = mount(<Tour />);
+  await waitUntilIdle();
+  expect(read().startsWith("0,"), `最初から開いています: ${read()}`);
+  flushSync(() => update({ open: true, step: 0 }));
+  await waitUntilIdle();
+  expect(read() === "1,20,30,50,40", `1つ目: ${read()}`);
+  flushSync(() => update({ open: true, step: 1 }));
+  await waitUntilIdle();
+  expect(read() === "1,300,90,80,60", `2つ目: ${read()}`);
+  flushSync(() => update({ open: false, step: 1 }));
+  await waitUntilIdle();
+  expect(read().startsWith("0,"), `閉じていません: ${read()}`);
+  root.unmount();
+});
+
+testReact("useLiquid は，値と項目が変わると続けて動き，名前が変わると付け直す", async (mount) => {
+  let graph: Handle<LiquidAttachment> | undefined;
+  let tabs: Handle<LiquidAttachment> | undefined;
+  let update = (_state: { value: number; count: number; design: string }): void => {};
+  function Page(): ReactElement {
+    const graphRef = useRef<HTMLDivElement>(null);
+    const tabsRef = useRef<HTMLDivElement>(null);
+    const [{ value, count, design }, setState] = useState({
+      value: 10,
+      count: 2,
+      design: "kpi-stat-card",
+    });
+    update = setState;
+    graph = useLiquid(graphRef, design, { values: [value, 40], max: 100 });
+    tabs = useLiquid(tabsRef, "tabs", { items: "button", value: count - 1 });
+    return (
+      <div>
+        <div ref={graphRef} style={{ width: 240, height: 80 }} />
+        <div ref={tabsRef} style={{ width: 400, height: 40 }}>
+          {Array.from({ length: count }, (_, index) => <button key={index} id={`tab${index}`}>{index}</button>)}
+        </div>
+      </div>
+    );
+  }
+  const root = mount(<Page />);
+  await waitUntilIdle();
+  const first = graph!.current!;
+  const readValue = (): number => (graph!.current!.instance as Weir).getSnapshot().values[0]!;
+  expectClose(readValue(), 0.1, 0.01, "最初の値");
+  expect((tabs!.current!.instance as Flow).activeElement === find("tab1"), "最初のタブ");
+
+  flushSync(() => update({ value: 90, count: 3, design: "kpi-stat-card" }));
+  await waitUntilIdle();
+  expectClose(readValue(), 0.9, 0.01, "変えたあとの値");
+  expect(graph!.current === first, "値が変わっただけで，付け直されています");
+  // 同じセレクタでも，増えた項目を見つける．
+  expect((tabs!.current!.instance as Flow).activeElement === find("tab2"), "増えたタブ");
+
+  first.trigger(0);
+  await waitUntilIdle();
+  flushSync(() => update({ value: 90, count: 3, design: "kpi-stat-card" }));
+  await waitUntilIdle();
+  expectClose(readValue(), 0, 0.01, "同じ値での再レンダリング");
+
+  flushSync(() => update({ value: 90, count: 3, design: "progress" }));
+  await waitUntilIdle();
+  expect(graph!.current !== first && graph!.current!.pattern === "tide", "付け直されていません");
+  expect(document.querySelectorAll("canvas").length === 2, "前のCanvasが残っています");
+  root.unmount();
+  await waitFrames(3);
+  expect(document.querySelector("canvas") === null && !isLoopRunning(), "片付けが終わっていない");
 });
