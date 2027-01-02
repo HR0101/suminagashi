@@ -4,7 +4,29 @@ import { createRoot, type Root } from "react-dom/client";
 import { isLoopRunning } from "../../src/core/index.js";
 import type { Fluid } from "../../src/fluid/index.js";
 import type { Tide } from "../../src/tide/index.js";
-import { useDrag, useFluid, useFluidShape, useMotion, useTide } from "../../src/react/index.js";
+import {
+  useBead,
+  useBridge,
+  useBrim,
+  useDrag,
+  useFluid,
+  useFluidShape,
+  useMotion,
+  usePlume,
+  useSplash,
+  useSwell,
+  useSwirl,
+  useTide,
+  useWake,
+} from "../../src/react/index.js";
+import type { Swell } from "../../src/swell/index.js";
+import type { Swirl } from "../../src/swirl/index.js";
+import type { Bead } from "../../src/bead/index.js";
+import type { Wake } from "../../src/wake/index.js";
+import type { Brim } from "../../src/brim/index.js";
+import type { Plume } from "../../src/plume/index.js";
+import type { Bridge } from "../../src/bridge/index.js";
+import type { Splash } from "../../src/splash/index.js";
 import {
   createBox,
   expect,
@@ -272,4 +294,107 @@ testReact("票数が変わると境界線が動き，中身が同じ再レンダ
   root.unmount();
   await waitFrames(3);
   expect(document.querySelector("canvas") === null && !isLoopRunning(), "片付けが終わっていない");
+});
+
+testReact("新8パターンのReactフックがStrictModeで同期更新・静止停止・破棄できる", async (mount) => {
+  let setPhase = (_phase: number): void => {};
+  let swirlRefObj: React.RefObject<Swirl | null> | undefined;
+  let beadRefObj: React.RefObject<Bead | null> | undefined;
+  let wakeRefObj: React.RefObject<Wake | null> | undefined;
+  let brimRefObj: React.RefObject<Brim | null> | undefined;
+  let plumeRefObj: React.RefObject<Plume | null> | undefined;
+  let bridgeRefObj: React.RefObject<Bridge | null> | undefined;
+  let swellRefObj: React.RefObject<Swell | null> | undefined;
+  let splashRefObj: React.RefObject<Splash | null> | undefined;
+
+  function Showcase(): ReactElement {
+    const [phase, update] = useState(0);
+    setPhase = update;
+
+    const swirlEl = useRef<HTMLDivElement>(null);
+    const beadEl = useRef<HTMLDivElement>(null);
+    const wakeEl = useRef<HTMLDivElement>(null);
+    const brimEl = useRef<HTMLDivElement>(null);
+    const plumeStage = useRef<HTMLDivElement>(null);
+    const plumePanel = useRef<HTMLDivElement>(null);
+    const plumeAnchor = useRef<HTMLDivElement>(null);
+    const bridgeStage = useRef<HTMLDivElement>(null);
+    const step1 = useRef<HTMLDivElement>(null);
+    const step2 = useRef<HTMLDivElement>(null);
+    const swellEl = useRef<HTMLDivElement>(null);
+    const splashEl = useRef<HTMLDivElement>(null);
+
+    swirlRefObj = useSwirl(swirlEl, {
+      style: "ring",
+      progress: phase === 0 ? 0.25 : 0.8,
+      active: phase < 2,
+    });
+    beadRefObj = useBead(beadEl, phase === 0 ? 0 : 1, { style: "toggle" });
+    wakeRefObj = useWake(wakeEl, { style: "trail", trigger: "manual" });
+    brimRefObj = useBrim(brimEl, { trigger: "manual" });
+    plumeRefObj = usePlume(plumeStage, phase === 1, {
+      panel: plumePanel,
+      anchor: plumeAnchor,
+      style: "callout",
+    });
+    bridgeRefObj = useBridge(bridgeStage, {
+      steps: [step1, step2],
+      step: phase === 0 ? 0 : 1,
+    });
+    swellRefObj = useSwell(swellEl, {
+      style: "meniscus",
+      source: null,
+      progress: phase === 0 ? 0.2 : 0.7,
+    });
+    splashRefObj = useSplash(splashEl, { style: "burst", trigger: "manual" });
+
+    return (
+      <div>
+        <div ref={swirlEl} style={{ width: 80, height: 80 }} />
+        <div ref={beadEl} style={{ width: 120, height: 32 }} />
+        <div ref={wakeEl} style={{ width: 160, height: 80 }} />
+        <div ref={brimEl} style={{ width: 120, height: 40, borderRadius: 12 }} />
+        <div ref={plumeStage} style={{ position: "relative", width: 240, height: 140 }}>
+          <div ref={plumePanel} style={{ position: "absolute", left: 20, top: 10, width: 180, height: 60 }} />
+          <div ref={plumeAnchor} style={{ position: "absolute", left: 90, top: 100, width: 40, height: 24 }} />
+        </div>
+        <div ref={bridgeStage} style={{ display: "flex", gap: 40, width: 200, height: 60 }}>
+          <div ref={step1} style={{ width: 24, height: 24 }} />
+          <div ref={step2} style={{ width: 24, height: 24 }} />
+        </div>
+        <div ref={swellEl} style={{ width: 160, height: 80 }} />
+        <div ref={splashEl} style={{ width: 120, height: 80 }} />
+      </div>
+    );
+  }
+
+  const root = mount(<Showcase />);
+  await waitUntilIdle();
+  expect(swirlRefObj!.current?.progress === 0.25, "useSwirl の初期 progress が一致しません");
+  expect(beadRefObj!.current?.value === 0, "useBead の初期値が一致しません");
+  expect(!plumeRefObj!.current?.isOpen, "usePlume の初期開閉が一致しません");
+  expect(bridgeRefObj!.current?.step === 0, "useBridge の初期 step が一致しません");
+  expect(Math.abs(swellRefObj!.current!.progress - 0.2) < 0.01, "useSwell の初期 progress が一致しません");
+
+  flushSync(() => setPhase(1));
+  wakeRefObj!.current?.move(80, 40);
+  brimRefObj!.current?.focus(0.5);
+  splashRefObj!.current?.burst(60, 40);
+  await waitUntilIdle();
+
+  expect(Math.abs((swirlRefObj!.current?.progress ?? 0) - 0.8) < 0.01, "useSwirl 更新後の progress が一致しません");
+  expect((beadRefObj!.current?.value ?? 0) > 0.99, "useBead 更新後の値が一致しません");
+  expect(plumeRefObj!.current!.isOpen && plumeRefObj!.current!.progress > 0.99, "usePlume が開いていません");
+  expect(bridgeRefObj!.current?.step === 1, "useBridge の step が更新されていません");
+  expect(Math.abs(swellRefObj!.current!.progress - 0.7) < 0.01, "useSwell 更新後の progress が一致しません");
+
+  flushSync(() => setPhase(2));
+  wakeRefObj!.current?.leave();
+  brimRefObj!.current?.blur();
+  await waitUntilIdle();
+  expect(!plumeRefObj!.current?.isOpen && plumeRefObj!.current!.progress < 0.01, "usePlume が閉じていません");
+
+  root.unmount();
+  await waitFrames(3);
+  expect(document.querySelectorAll("canvas").length === 0 && !isLoopRunning(), "アンマウント後に Canvas またはループが残っています");
 });

@@ -68,6 +68,11 @@ export class FakeElement extends EventTarget {
     });
   }
 
+  /** 取っ手などの指定に一致する要素かどうか．テストごとに差し替えて使う． */
+  matches(_selector: string): boolean {
+    return false;
+  }
+
   closest(): FakeElement | null {
     return this.isEditable ? this : null;
   }

@@ -104,7 +104,8 @@ export function prepareStrand(strand: FluidStrand): void {
 }
 
 export function clampRadius(shape: FluidShape): number {
-  return Math.max(0, Math.min(shape.radius, shape.halfWidth, shape.halfHeight));
+  // 数値でない丸みは，丸みなしとして扱う．
+  return Math.max(0, Math.min(shape.radius, shape.halfWidth, shape.halfHeight)) || 0;
 }
 
 export function clampBlend(blend: number): number {
@@ -133,8 +134,7 @@ function addShapeToField(
     !Number.isFinite(shape.centerX) ||
     !Number.isFinite(shape.centerY) ||
     !Number.isFinite(shape.halfWidth) ||
-    !Number.isFinite(shape.halfHeight) ||
-    !Number.isFinite(shape.radius)
+    !Number.isFinite(shape.halfHeight)
   ) {
     return;
   }
@@ -205,6 +205,11 @@ function addStrandToField(
   }
 }
 
+/** 格子の点ごとに呼ぶため，桁あふれを防ぐ分だけ遅い Math.hypot は使わない． */
+function measureLength(x: number, y: number): number {
+  return Math.sqrt(x * x + y * y);
+}
+
 /** 勾配計算を省いた糸の符号付き距離．格子塗りつぶしの高速化に使う． */
 function strandDistance(strand: FluidStrand, x: number, y: number): number {
   const { startX, startY, endX, endY, startRadius, endRadius } = strand;
@@ -213,7 +218,7 @@ function strandDistance(strand: FluidStrand, x: number, y: number): number {
     const centerX = startRadius >= endRadius ? startX : endX;
     const centerY = startRadius >= endRadius ? startY : endY;
     const radius = startRadius >= endRadius ? startRadius : endRadius;
-    return Math.hypot(x - centerX, y - centerY) - radius;
+    return measureLength(x - centerX, y - centerY) - radius;
   }
   const relativeX = x - startX;
   const relativeY = y - startY;
@@ -221,10 +226,10 @@ function strandDistance(strand: FluidStrand, x: number, y: number): number {
   const across = Math.abs(relativeY * unitX - relativeX * unitY);
   const position = along * cosine - across * slope;
   if (position < 0) {
-    return Math.hypot(relativeX, relativeY) - startRadius;
+    return measureLength(relativeX, relativeY) - startRadius;
   }
   if (position > cosine * length) {
-    return Math.hypot(x - endX, y - endY) - endRadius;
+    return measureLength(x - endX, y - endY) - endRadius;
   }
   return across * cosine + along * slope - startRadius;
 }
@@ -255,15 +260,7 @@ export function sampleField(
   out.gradientX = 0;
   out.gradientY = 0;
   for (const shape of scene.shapes) {
-    if (
-      !Number.isFinite(shape.centerX) ||
-      !Number.isFinite(shape.centerY) ||
-      !Number.isFinite(shape.halfWidth) ||
-      !Number.isFinite(shape.halfHeight) ||
-      !Number.isFinite(shape.radius) ||
-      Math.abs(x - shape.centerX) > shape.halfWidth + reach ||
-      Math.abs(y - shape.centerY) > shape.halfHeight + reach
-    ) {
+    if (!isNearShape(shape, x, y, reach)) {
       continue;
     }
     sampleShape(shape, x, y, scratch);
@@ -271,15 +268,7 @@ export function sampleField(
   }
   for (let index = 0; index < scene.strandCount; index++) {
     const strand = scene.strands[index]!;
-    if (
-      !Number.isFinite(strand.startX) ||
-      !Number.isFinite(strand.startY) ||
-      !Number.isFinite(strand.endX) ||
-      !Number.isFinite(strand.endY) ||
-      !Number.isFinite(strand.startRadius) ||
-      !Number.isFinite(strand.endRadius) ||
-      isFarFromStrand(strand, x, y, reach)
-    ) {
+    if (!isNearStrand(strand, x, y, reach)) {
       continue;
     }
     sampleStrand(strand, x, y, scratch);
@@ -287,14 +276,24 @@ export function sampleField(
   }
 }
 
-function isFarFromStrand(strand: FluidStrand, x: number, y: number, reach: number): boolean {
+// 次の2つは輪郭の点ごとに呼ぶため，数値かどうかを1つずつは調べない．
+// 位置や大きさが NaN なら比較が成り立たず，「近くにない」とみなされて除かれる．
+
+function isNearShape(shape: FluidShape, x: number, y: number, reach: number): boolean {
+  return (
+    Math.abs(x - shape.centerX) <= shape.halfWidth + reach &&
+    Math.abs(y - shape.centerY) <= shape.halfHeight + reach
+  );
+}
+
+function isNearStrand(strand: FluidStrand, x: number, y: number, reach: number): boolean {
   const { startX, startY, endX, endY } = strand;
   const margin = reach + Math.max(strand.startRadius, strand.endRadius);
   return (
-    (x < startX - margin && x < endX - margin) ||
-    (x > startX + margin && x > endX + margin) ||
-    (y < startY - margin && y < endY - margin) ||
-    (y > startY + margin && y > endY + margin)
+    x >= Math.min(startX, endX) - margin &&
+    x <= Math.max(startX, endX) + margin &&
+    y >= Math.min(startY, endY) - margin &&
+    y <= Math.max(startY, endY) + margin
   );
 }
 

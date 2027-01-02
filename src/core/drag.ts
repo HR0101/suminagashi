@@ -90,14 +90,20 @@ function getEventElement(event: Event): Element | null {
   return target instanceof Element ? target : null;
 }
 
-function matchesHandle(target: Element | null, handle: DragOptions["handle"]): boolean {
-  if (!handle) {
-    return true;
+/** 押した場所から要素自身までのどこかに，条件に合うものがあるかどうか．Shadow DOM の中からも外へたどる． */
+function isPressedOn(event: Event, element: MotionElement, matcher: string | Element): boolean {
+  for (const node of event.composedPath()) {
+    if (node instanceof Element) {
+      if (typeof matcher === "string" ? node.matches(matcher) : node === matcher) {
+        return true;
+      }
+      // 要素の外側にある祖先は，取っ手や除外の対象に含めない．
+      if (node === element) {
+        return false;
+      }
+    }
   }
-  if (!target) {
-    return false;
-  }
-  return typeof handle === "string" ? target.closest(handle) !== null : handle.contains(target);
+  return false;
 }
 
 /**
@@ -142,7 +148,8 @@ export function enableDrag(
   function handleDown(event: PointerEvent): void {
     const targetElement = getEventElement(event);
     const isEditable = targetElement?.closest(EDITABLE_SELECTOR) != null;
-    const isIgnored = options.ignore ? targetElement?.closest(options.ignore) != null : false;
+    const isIgnored = options.ignore ? isPressedOn(event, element, options.ignore) : false;
+    const isOnHandle = options.handle ? isPressedOn(event, element, options.handle) : true;
     if (
       !isEnabled ||
       isDisposed ||
@@ -151,7 +158,7 @@ export function enableDrag(
       event.button !== PRIMARY_BUTTON ||
       isEditable ||
       isIgnored ||
-      !matchesHandle(targetElement, options.handle)
+      !isOnHandle
     ) {
       return;
     }
@@ -170,7 +177,7 @@ export function enableDrag(
     }
     // 画面の外でボタンを離すと pointerup が届かないことがあるため，ここでも確かめる．
     if (event.buttons === 0) {
-      cancelPress();
+      finishUnseenRelease();
       return;
     }
     if (!isDragging) {
@@ -198,6 +205,16 @@ export function enableDrag(
     endPress();
     suppressNextClick();
     release(velocity);
+  }
+
+  /** 画面の外で離されていた場合．いつ離したかは分からないため，速度は引き継がずに収める． */
+  function finishUnseenRelease(): void {
+    if (!isDragging) {
+      cancelPress();
+      return;
+    }
+    endPress();
+    release({ x: 0, y: 0 });
   }
 
   /** スクロールへの切り替えや要素の削除などで，ブラウザが操作を打ち切った場合． */

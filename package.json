@@ -58,6 +58,38 @@
       "types": "./dist/tide/index.d.ts",
       "import": "./dist/tide/index.js"
     },
+    "./swirl": {
+      "types": "./dist/swirl/index.d.ts",
+      "import": "./dist/swirl/index.js"
+    },
+    "./bead": {
+      "types": "./dist/bead/index.d.ts",
+      "import": "./dist/bead/index.js"
+    },
+    "./wake": {
+      "types": "./dist/wake/index.d.ts",
+      "import": "./dist/wake/index.js"
+    },
+    "./brim": {
+      "types": "./dist/brim/index.d.ts",
+      "import": "./dist/brim/index.js"
+    },
+    "./plume": {
+      "types": "./dist/plume/index.d.ts",
+      "import": "./dist/plume/index.js"
+    },
+    "./bridge": {
+      "types": "./dist/bridge/index.d.ts",
+      "import": "./dist/bridge/index.js"
+    },
+    "./swell": {
+      "types": "./dist/swell/index.d.ts",
+      "import": "./dist/swell/index.js"
+    },
+    "./splash": {
+      "types": "./dist/splash/index.d.ts",
+      "import": "./dist/splash/index.js"
+    },
     "./react": {
       "types": "./dist/react/index.d.ts",
       "import": "./dist/react/index.js"

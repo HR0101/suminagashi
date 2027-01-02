@@ -1,4 +1,7 @@
 // 融合とコアのAPIを確かめるデモ．背景は液体が描き，文字は通常のDOMのまま重なる．
+import { createBead } from "../src/bead/index.js";
+import { createBridge } from "../src/bridge/index.js";
+import { createBrim } from "../src/brim/index.js";
 import {
   animate,
   enableDrag,
@@ -9,9 +12,14 @@ import {
 } from "../src/core/index.js";
 import { createFluid } from "../src/fluid/index.js";
 import { createFlow } from "../src/flow/index.js";
+import { createPlume, type PlumeStyle } from "../src/plume/index.js";
 import { createRipple } from "../src/ripple/index.js";
+import { createSplash, type SplashStyle } from "../src/splash/index.js";
+import { createSwell, type SwellStyle } from "../src/swell/index.js";
+import { createSwirl, type SwirlStyle } from "../src/swirl/index.js";
 import { createTide } from "../src/tide/index.js";
 import { createVeil } from "../src/veil/index.js";
+import { createWake, type WakeStyle } from "../src/wake/index.js";
 
 const DROP_SPRING: SpringConfig = { response: 0.5, dampingRatio: 0.7 };
 const MENU_SPRING: SpringConfig = { response: 0.46, dampingRatio: 0.68 };
@@ -232,3 +240,318 @@ getElement("tideRight").addEventListener("click", () => {
   tide.to(tideCounts);
   tide.push(1);
 });
+
+function setPressedGroup(buttons: readonly HTMLButtonElement[], activeButton: HTMLButtonElement): void {
+  for (const button of buttons) {
+    button.setAttribute("aria-pressed", String(button === activeButton));
+  }
+}
+
+// Swirl：ring / orb / shimmer ローダー
+const swirl = createSwirl(getElement("swirlBox"), { style: "ring", fill: "#14181c", radius: 32 });
+const swirlStyleButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-swirl-style]")];
+const swirlToggle = getElement<HTMLButtonElement>("swirlToggle");
+const swirlIndeterminate = getElement<HTMLButtonElement>("swirlIndeterminate");
+const swirlProgress = getElement<HTMLInputElement>("swirlProgress");
+const swirlValue = getElement("swirlValue");
+for (const button of swirlStyleButtons) {
+  button.addEventListener("click", () => {
+    setPressedGroup(swirlStyleButtons, button);
+    swirl.configure({ style: button.dataset["swirlStyle"] as SwirlStyle });
+  });
+}
+getElement("swirlPulse").addEventListener("click", () => swirl.pulse(1.3));
+swirlToggle.addEventListener("click", () => {
+  if (swirl.active) {
+    swirl.stop();
+    swirlToggle.textContent = "開始";
+  } else {
+    swirl.start();
+    swirlToggle.textContent = "停止";
+  }
+});
+swirlIndeterminate.addEventListener("click", () => {
+  swirlIndeterminate.setAttribute("aria-pressed", "true");
+  swirl.setProgress(null);
+  swirlValue.textContent = "回転";
+});
+swirlProgress.addEventListener("input", () => {
+  const ratio = Number(swirlProgress.value) / 100;
+  swirlIndeterminate.setAttribute("aria-pressed", "false");
+  swirl.setProgress(ratio);
+  swirlValue.textContent = `${swirlProgress.value}%`;
+});
+
+// Bead：トグルと 1D トラック
+const beadToggleButton = getElement<HTMLButtonElement>("beadToggle");
+const beadToggle = createBead(beadToggleButton, {
+  style: "toggle",
+  fill: "#14181c",
+  trackFill: "rgba(20, 24, 28, 0.14)",
+  padding: 3,
+  value: 0,
+});
+let isBeadOn = false;
+beadToggleButton.addEventListener("click", () => {
+  isBeadOn = !isBeadOn;
+  beadToggleButton.setAttribute("aria-checked", String(isBeadOn));
+  beadToggle.to(isBeadOn ? 1 : 0);
+});
+
+const beadTrackElement = getElement("beadTrack");
+const beadValueOutput = getElement("beadValue");
+const beadTrack = createBead(beadTrackElement, {
+  style: "track",
+  fill: "#14181c",
+  trackFill: "rgba(20, 24, 28, 0.12)",
+  padding: 4,
+  showKnob: true,
+  value: 0.35,
+});
+let isScrubbingBead = false;
+const scrubBead = (clientX: number): void => {
+  const rect = beadTrackElement.getBoundingClientRect();
+  const ratio = Math.min(Math.max((clientX - rect.left) / Math.max(rect.width, 1), 0), 1);
+  beadTrack.to(ratio);
+  beadValueOutput.textContent = `${Math.round(ratio * 100)}%`;
+};
+beadTrackElement.addEventListener("pointerdown", (event) => {
+  isScrubbingBead = true;
+  beadTrackElement.setPointerCapture(event.pointerId);
+  scrubBead(event.clientX);
+});
+beadTrackElement.addEventListener("pointermove", (event) => {
+  if (isScrubbingBead) {
+    scrubBead(event.clientX);
+  }
+});
+const releaseBead = (): void => {
+  if (isScrubbingBead) {
+    isScrubbingBead = false;
+    beadTrack.nudge(0.8);
+  }
+};
+beadTrackElement.addEventListener("pointerup", releaseBead);
+beadTrackElement.addEventListener("pointercancel", releaseBead);
+
+// Wake：航跡・マグネットスポット
+const wake = createWake(getElement("wakePad"), {
+  style: "trail",
+  fill: "rgba(20, 24, 28, 0.25)",
+  radius: 18,
+});
+const wakeStyleButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-wake-style]")];
+for (const button of wakeStyleButtons) {
+  button.addEventListener("click", () => {
+    setPressedGroup(wakeStyleButtons, button);
+    wake.configure({ style: button.dataset["wakeStyle"] as WakeStyle });
+  });
+}
+
+// Brim：角丸外周のフォーカス・ホバー発光
+const brimField = createBrim(getElement("brimField"), {
+  fill: "#14181c",
+  lineWidth: 2.5,
+  radius: 12,
+  swell: 4,
+});
+const brimButton = createBrim(getElement("brimBtn"), {
+  fill: "#1f4b73",
+  lineWidth: 2.5,
+  swell: 4,
+});
+getElement("brimPulse").addEventListener("click", () => {
+  brimField.pulse(1.3);
+  brimButton.pulse(1.3);
+});
+
+// Plume：吹き出し首・湧き出し分離
+const plumePanel = getElement("plumePanel");
+const plumeAnchor = getElement<HTMLButtonElement>("plumeAnchor");
+const plume = createPlume(getElement("plumeStage"), {
+  panel: plumePanel,
+  anchor: plumeAnchor,
+  style: "callout",
+  fill: "#14181c",
+});
+let isPlumeOpen = false;
+plumeAnchor.addEventListener("click", () => {
+  isPlumeOpen = !isPlumeOpen;
+  plumeAnchor.setAttribute("aria-expanded", String(isPlumeOpen));
+  plumeAnchor.textContent = isPlumeOpen ? "閉じる" : "開く";
+  plumePanel.classList.toggle("is-open", isPlumeOpen);
+  if (isPlumeOpen) {
+    plume.open();
+  } else {
+    plume.close();
+  }
+});
+const plumeStyleButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-plume-style]")];
+for (const button of plumeStyleButtons) {
+  button.addEventListener("click", () => {
+    setPressedGroup(plumeStyleButtons, button);
+    plume.configure({ style: button.dataset["plumeStyle"] as PlumeStyle });
+  });
+}
+getElement("plumePulse").addEventListener("click", () => plume.pulse(1.2));
+
+// Bridge：毛管液橋ステッパー
+const bridgeButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-bridge-step]")];
+const bridge = createBridge(getElement("bridgeStage"), {
+  steps: bridgeButtons,
+  step: 0,
+  fill: "#14181c",
+  trackFill: "rgba(20, 24, 28, 0.14)",
+  lineWidth: 6,
+});
+let isBridgeSag = false;
+const syncBridgeSteps = (activeStep: number): void => {
+  bridgeButtons.forEach((button, index) => {
+    button.classList.toggle("is-reached", index <= activeStep);
+  });
+};
+bridgeButtons.forEach((button, index) => {
+  button.addEventListener("click", () => {
+    bridge.toStep(index);
+    bridge.pulse();
+    syncBridgeSteps(index);
+  });
+});
+getElement("bridgePulse").addEventListener("click", () => bridge.pulse(undefined, { strength: 1.4 }));
+const bridgeSagButton = getElement<HTMLButtonElement>("bridgeSag");
+bridgeSagButton.addEventListener("click", () => {
+  isBridgeSag = !isBridgeSag;
+  bridgeSagButton.setAttribute("aria-pressed", String(isBridgeSag));
+  bridge.configure({ sag: isBridgeSag ? 0.85 : 0 });
+});
+
+// Swell：スクロール・メニスカス・マーブル・オーバースクロール
+const swellBox = getElement("swellBox");
+const swellStyleButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-swell-style]")];
+let currentSwellStyle: SwellStyle = "meniscus";
+let swellProgress = 0.42;
+let swell = createSwell(swellBox, {
+  style: "meniscus",
+  edge: "bottom",
+  fill: "rgba(31, 75, 115, 0.28)",
+  source: null,
+  progress: swellProgress,
+});
+const mountSwell = (style: SwellStyle): void => {
+  swell.dispose();
+  currentSwellStyle = style;
+  if (style === "marble") {
+    swell = createSwell(swellBox, {
+      style: "marble",
+      fill: ["rgba(20, 24, 28, 0.26)", "rgba(31, 75, 115, 0.24)", "rgba(199, 62, 43, 0.18)"],
+      sway: 0.25,
+      source: null,
+      progress: swellProgress,
+    });
+  } else if (style === "overscroll") {
+    swell = createSwell(swellBox, {
+      style: "overscroll",
+      edge: "both",
+      fill: "rgba(20, 24, 28, 0.78)",
+      source: null,
+    });
+  } else {
+    swell = createSwell(swellBox, {
+      style,
+      edge: "bottom",
+      fill: "rgba(31, 75, 115, 0.28)",
+      source: null,
+      progress: swellProgress,
+    });
+  }
+};
+for (const button of swellStyleButtons) {
+  button.addEventListener("click", () => {
+    setPressedGroup(swellStyleButtons, button);
+    mountSwell(button.dataset["swellStyle"] as SwellStyle);
+  });
+}
+let swellDragStartY: number | undefined;
+let swellBaseProgress = swellProgress;
+swellBox.addEventListener("pointerdown", (event) => {
+  swellDragStartY = event.clientY;
+  swellBaseProgress = swellProgress;
+  swellBox.setPointerCapture(event.pointerId);
+});
+swellBox.addEventListener("pointermove", (event) => {
+  if (swellDragStartY === undefined) {
+    return;
+  }
+  const rect = swellBox.getBoundingClientRect();
+  const deltaY = event.clientY - swellDragStartY;
+  const place = Math.min(Math.max((event.clientX - rect.left) / Math.max(rect.width, 1), 0), 1);
+  if (currentSwellStyle === "overscroll") {
+    swell.pull(deltaY, place);
+  } else {
+    swellProgress = Math.min(Math.max(swellBaseProgress - deltaY / Math.max(rect.height, 1), 0), 1);
+    swell.scroll(-deltaY, swellProgress);
+  }
+});
+const releaseSwell = (): void => {
+  if (swellDragStartY !== undefined) {
+    swellDragStartY = undefined;
+    if (currentSwellStyle === "overscroll") {
+      swell.release();
+    }
+  }
+};
+swellBox.addEventListener("pointerup", releaseSwell);
+swellBox.addEventListener("pointercancel", releaseSwell);
+getElement("swellPush").addEventListener("click", () => swell.push(1.2, 0.5));
+
+// Splash：粘性飛沫・吸引着水
+const splashPad = getElement("splashPad");
+const splash = createSplash(splashPad, {
+  style: "burst",
+  trigger: "click",
+  fill: "rgba(20, 24, 28, 0.78)",
+  bleed: 14,
+});
+const splashStyleButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-splash-style]")];
+for (const button of splashStyleButtons) {
+  button.addEventListener("click", () => {
+    setPressedGroup(splashStyleButtons, button);
+    splash.configure({ style: button.dataset["splashStyle"] as SplashStyle });
+  });
+}
+const splashAttractButton = getElement("splashAttract");
+let isSplashAttracting = false;
+const toSplashLocal = (clientX: number, clientY: number): [number, number] => {
+  const rect = splashPad.getBoundingClientRect();
+  return [clientX - rect.left, clientY - rect.top];
+};
+splashAttractButton.addEventListener("pointerdown", (event) => {
+  event.stopPropagation();
+  isSplashAttracting = true;
+  splashAttractButton.setPointerCapture(event.pointerId);
+  const [x, y] = toSplashLocal(event.clientX, event.clientY);
+  splash.attract(x, y);
+});
+splashAttractButton.addEventListener("pointermove", (event) => {
+  if (!isSplashAttracting) {
+    return;
+  }
+  const [x, y] = toSplashLocal(event.clientX, event.clientY);
+  splash.attract(x, y);
+});
+splashAttractButton.addEventListener("pointerup", (event) => {
+  if (!isSplashAttracting) {
+    return;
+  }
+  event.stopPropagation();
+  isSplashAttracting = false;
+  const [x, y] = toSplashLocal(event.clientX, event.clientY);
+  splash.absorb(x, y);
+});
+splashAttractButton.addEventListener("pointercancel", () => {
+  if (isSplashAttracting) {
+    isSplashAttracting = false;
+    splash.release();
+  }
+});
+splashAttractButton.addEventListener("click", (event) => event.stopPropagation());

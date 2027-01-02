@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { type FluidShape } from "../src/fluid/field.js";
 import { FluidSurface } from "../src/fluid/fluidSurface.js";
-import { reducedMotion } from "./fakeBrowser.js";
+import { reducedMotion, reportedErrors } from "./fakeBrowser.js";
 
 interface ClearRectCall {
   x: number;
@@ -250,4 +250,61 @@ test("OffscreenCanvas 互換オブジェクト・group 分離・動的 cellSize 
   surface.configure({ cellSize: 4 });
   surface.draw();
   assert.equal(state.fillCount, 1);
+});
+
+test("動きを減らす設定や settle でも，つながりと切れ目を知らせる", () => {
+  const { canvas } = createMockCanvas();
+  const events: string[] = [];
+  const surface = new FluidSurface(canvas, {
+    mergeDistance: 24,
+    onMerge: () => events.push("merge"),
+    onTear: () => events.push("tear"),
+  });
+  const a = shapeAt(100, 100);
+  const b = shapeAt(350, 100);
+  surface.addShape(a);
+  surface.addShape(b);
+  reducedMotion.matches = true;
+  surface.step(1 / 60);
+  b.centerX = 175;
+  surface.step(1 / 60);
+  assert.deepEqual(events, ["merge"]);
+  b.centerX = 350;
+  surface.settle();
+  assert.deepEqual(events, ["merge", "tear"]);
+});
+
+test("onMerge が例外を投げても，液体の計算は最後まで進む", () => {
+  const { canvas } = createMockCanvas();
+  const surface = new FluidSurface(canvas, {
+    mergeDistance: 24,
+    respectReducedMotion: false,
+    onMerge: () => {
+      throw new Error("登録先の例外");
+    },
+  });
+  const a = shapeAt(100, 100);
+  const b = shapeAt(350, 100);
+  surface.addShape(a);
+  surface.addShape(b);
+  surface.step(1 / 60);
+  b.centerX = 175;
+  const errorCount = reportedErrors.length;
+  assert.equal(surface.step(1 / 60), true);
+  assert.equal(reportedErrors.length, errorCount + 1);
+});
+
+test("描き方を任せた場合は，次の描画で全面を消す", () => {
+  const { canvas, clearCalls } = createMockCanvas();
+  const surface = new FluidSurface(canvas, { renderPath: (_context, trace) => trace() });
+  surface.resize(400, 300, 1);
+  const shape = shapeAt(100, 100);
+  surface.addShape(shape);
+  surface.draw();
+  clearCalls.length = 0;
+  surface.draw();
+  // 影や太い線は図形の外へはみ出すため，図形のまわりだけを消すと跡が残る．
+  const cleared = clearCalls[0]!;
+  assert.ok(cleared.x <= 0 && cleared.y <= 0);
+  assert.ok(cleared.x + cleared.width >= 400 && cleared.y + cleared.height >= 300);
 });

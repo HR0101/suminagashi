@@ -10,6 +10,14 @@ const ENTRIES = {
   "ripple/index": "src/ripple/index.ts",
   "veil/index": "src/veil/index.ts",
   "tide/index": "src/tide/index.ts",
+  "swirl/index": "src/swirl/index.ts",
+  "bead/index": "src/bead/index.ts",
+  "wake/index": "src/wake/index.ts",
+  "brim/index": "src/brim/index.ts",
+  "plume/index": "src/plume/index.ts",
+  "bridge/index": "src/bridge/index.ts",
+  "swell/index": "src/swell/index.ts",
+  "splash/index": "src/splash/index.ts",
   "react/index": "src/react/index.ts",
 };
 // 利用者側が用意するもの．配布物には含めない．
@@ -18,7 +26,7 @@ const OUTPUT_DIRECTORY = "dist";
 const TARGET = "es2022";
 const BYTES_PER_KILOBYTE = 1024;
 const MAX_CORE_GZIP_BYTES = 7 * BYTES_PER_KILOBYTE;
-const MAX_TOTAL_GZIP_BYTES = 26 * BYTES_PER_KILOBYTE;
+const MAX_TOTAL_GZIP_BYTES = 55 * BYTES_PER_KILOBYTE;
 
 async function buildDistribution() {
   await rm(OUTPUT_DIRECTORY, { recursive: true, force: true });

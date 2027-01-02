@@ -5,7 +5,7 @@
 // どの揺れ方も境界線に沿った平均が0なので，波打っている間も，塗る面積は割合と一致する．
 
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
-import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
+import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { prefersReducedMotion } from "../core/motionPreference.js";
 import { Spring } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
@@ -329,10 +329,7 @@ export class Tide {
     });
     startTask(this.#draw, "render");
     if (this.#listeners.size > 0) {
-      const { shares } = this;
-      for (const listener of this.#listeners) {
-        listener(shares);
-      }
+      notifyListeners(this.#listeners, this.shares);
     }
     return isMoving;
   };

@@ -1,6 +1,6 @@
 // ボタン・カード・リスト等のタップやホバーに反応して，有機的な墨滴・波紋・塗りを広げる．
 
-import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { placeBackdrop, toLocalPoint, type Backdrop } from "../core/backdrop.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -51,6 +51,8 @@ interface Droplet {
   readonly radius: SpringValue;
   readonly alpha: SpringValue;
   readonly harmonics: HarmonicMode[];
+  /** 個別に指定された最大半径．なければ，コンテナの隅まで届く大きさにする． */
+  readonly maxRadius: number | undefined;
   hold: boolean;
 }
 
@@ -185,7 +187,15 @@ export class Ripple {
       }
       return { frequency, phase: Math.random() * Math.PI * 2, amplitude };
     });
-    this.#droplets.push({ x: safeX, y: safeY, radius, alpha, harmonics, hold });
+    this.#droplets.push({
+      x: safeX,
+      y: safeY,
+      radius,
+      alpha,
+      harmonics,
+      maxRadius: options.maxRadius,
+      hold,
+    });
     this.#wake();
   }
 
@@ -251,6 +261,10 @@ export class Ripple {
       this.#respectsReducedMotion = options.respectReducedMotion;
     }
     this.#syncListeners();
+    // 満ちたまま止まっている波紋には，次のフレームが来ない．変えた色などをここで反映する．
+    if (this.#droplets.length > 0) {
+      this.#draw(0);
+    }
   }
 
   /** 波紋を消し，イベント購読とコンテナのスタイルを元に戻す． */
@@ -288,8 +302,23 @@ export class Ripple {
     this.#canvas.height = Math.round(height * ratio);
     this.#context.setTransform(ratio, 0, 0, ratio, 0, 0);
     if (this.#droplets.length > 0) {
+      this.#retargetRadii();
       this.#draw(0);
     }
+  }
+
+  /** 大きさが変わったコンテナの隅まで，表示中の波紋を届かせる． */
+  #retargetRadii(): void {
+    const isReduced = this.#isReduced();
+    for (const droplet of this.#droplets) {
+      const maxRadius = this.#resolveMaxRadius(droplet.x, droplet.y, droplet.maxRadius);
+      if (isReduced) {
+        droplet.radius.jumpTo(maxRadius);
+      } else {
+        droplet.radius.target = maxRadius;
+      }
+    }
+    this.#wake();
   }
 
   #resolveMaxRadius(x: number, y: number, override: number | undefined): number {
@@ -306,8 +335,8 @@ export class Ripple {
 
   readonly #handlePointerDown = (event: Event): void => {
     const pointer = event as PointerEvent;
-    const rect = this.#container.getBoundingClientRect();
-    this.drop(pointer.clientX - rect.left, pointer.clientY - rect.top);
+    const { x, y } = toLocalPoint(this.#container, pointer.clientX, pointer.clientY);
+    this.drop(x, y);
   };
 
   readonly #handleRelease = (): void => {
@@ -322,8 +351,8 @@ export class Ripple {
       this.drop(this.#width / 2, this.#height / 2);
       return;
     }
-    const rect = this.#container.getBoundingClientRect();
-    this.drop(mouse.clientX - rect.left, mouse.clientY - rect.top);
+    const { x, y } = toLocalPoint(this.#container, mouse.clientX, mouse.clientY);
+    this.drop(x, y);
   };
 
   #syncListeners(): void {

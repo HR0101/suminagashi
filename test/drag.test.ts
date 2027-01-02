@@ -399,15 +399,8 @@ test("handle・ignore・composedPath による開始制御が動作する", () =
   const { fake, element } = createElement();
   let matchHandle = false;
   let matchIgnore = false;
-  fake.closest = ((selector?: string) => {
-    if (selector === ".handle") {
-      return matchHandle ? fake : null;
-    }
-    if (selector === ".ignore") {
-      return matchIgnore ? fake : null;
-    }
-    return null;
-  }) as FakeElement["closest"];
+  fake.matches = (selector) =>
+    (selector === ".handle" && matchHandle) || (selector === ".ignore" && matchIgnore);
   const motion = animate(element);
   enableDrag(motion, { handle: ".handle", ignore: ".ignore" });
 
@@ -426,4 +419,28 @@ test("handle・ignore・composedPath による開始制御が動作する", () =
   assert.ok(motion.get("x") > 0);
   sendPointer(fake, "pointerup", { x: START.x + 60, y: START.y });
   runUntilIdle();
+});
+
+test("要素の外側にある祖先が取っ手の指定に一致しても，ドラッグは始まらない", () => {
+  const { fake, motion } = setup({ handle: ".handle" });
+  // 押した要素そのものは一致せず，closest で要素の外まで探すと祖先に一致する状態にする．
+  const outer = new FakeElement();
+  fake.closest = ((selector?: string) =>
+    selector === ".handle" ? outer : null) as FakeElement["closest"];
+  dragBy(fake, 20, 0, 3);
+  assert.equal(motion.get("x"), 0);
+});
+
+test("離したことが後から分かった場合も，操作の終わりとして扱い，吸着先に収まる", () => {
+  const snapTo = [
+    { x: 0, y: 0 },
+    { x: 200, y: 0 },
+  ];
+  const { fake, motion, releases } = setup({ snapTo });
+  dragBy(fake, 30, 0, 5);
+  sendPointer(fake, "pointermove", { x: START.x + 150, y: START.y, buttons: 0 });
+  assert.equal(releases.length, 1);
+  assert.equal(releases[0]!.canceled, false);
+  runUntilIdle();
+  assert.equal(motion.get("x"), 200);
 });
