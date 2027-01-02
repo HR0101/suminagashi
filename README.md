@@ -63,7 +63,7 @@ card.to({ x: 200, scale: 1.1 });
 | 名前 | 内容 |
 | --- | --- |
 | `to(values, options)` | 目標へ動かします．`x`，`y`（px），`scale`，`scaleX`，`scaleY`，`rotate`（度），`opacity` を指定できます．`options.signal` で `AbortSignal` による中断も可能です．`HTMLElement` と `SVGElement` に対応します |
-| `set(values)` | 動きを伴わずに値を変えます |
+| `set(values)` | 動きを伴わずに値を変えます．`onStart` と `onComplete` は呼ばれません |
 | `stop()` | 今の位置で止めます |
 | `get(name)`，`getVelocity(name)`，`getTarget(name)` | 今の値，速度，向かっている目標を返します |
 | `setHeld(isHeld)` | ドラッグなど外から位置を保持している間，静止扱いしないよう伝えます |
@@ -400,6 +400,7 @@ const swell = createSwell(readerHeader, { style: "meniscus", edge: "bottom", sou
 | `style`，`edge`，`axis`，`source`，`progress`，`layers` | `"divider"`（既定）／`"meniscus"`／`"marble"`／`"overscroll"`，基準辺，軸，スクロール源，進捗（`0..1`），層数（`1..6`） |
 | `fill`，`amplitude`，`tension`，`meniscus`，`warp`，`sway`，`sensitivity` | 単色または層配列の塗り，波高（既定 `16`），張り（既定 `0.5`），メニスカス，位相歪み，環境揺らぎ（既定 `0`），感度（既定 `1`） |
 | `to(progress)`，`set(progress)`，`scroll(deltaPx, progress?)` | 境界・進捗を目標へ追従／即時設定／スクロール入力します |
+| `setSource(source)` | 合わせるスクロールをあとから替えます．`null` を渡すと，スクロールに反応しなくなります |
 | `pull(amountPx, place?)`，`release()`，`push(strength?, place?)` | オーバースクロールの引張り・離脱復帰・局所波インパルスを与えます |
 | `configure(settings)`，`refresh()`，`onUpdate(listener)`，`dispose()` | 設定更新・再計測・状態購読・解放を行います（`progress`・`overscroll` 参照可） |
 
@@ -528,7 +529,7 @@ well.focusElement(saveButton);
 | `style`，`fill`，`padding`，`radius` | `"spotlight"`（既定）／`"sink"`／`"crater"`，色，対象の周りの余白（既定 `10` px），角の丸み（既定 `12` px）です |
 | `open`，`spring` | 最初から開いておくかどうかと，ばねの設定です |
 | `focusElement(element)`，`focusRect(rect)` | 要素か，要素の中の範囲に注目させます |
-| `open()`，`clear()` | 最後に注目した範囲のまま開く，閉じる操作です |
+| `open()`，`cover()`，`clear()` | 最後に注目した範囲のまま開く，全体を覆う，閉じる操作です |
 | `configure(options)`，`getSnapshot()`，`dispose()` | 設定の変更，今の状態の取得，片付けを行います |
 
 ## 位置を点で示す（Lens）
@@ -615,7 +616,8 @@ usage.update({ value: 45 });
 | Well | `items`（押すたびに次の項目へ移る） | 中央を残して暗くします |
 | Bead | 不要（中のチェックボックスやスライダーに合わせて動く） | 入力欄がなければ，押すたびに切り替わります |
 | Swirl | 不要（進捗を示すときは `value`） | 待機中を示す動きを続けます |
-| Swell | 不要（要素自身か，囲む要素か，ページのスクロールに合わせて動く） | 進捗を自分で決めるときは `value` を渡します |
+| Swell | 不要（要素自身か，囲む要素か，ページのスクロールに合わせて動く） | 進捗を自分で決めるときは `value` を渡します．`update({ value: undefined })` でスクロールに戻ります |
+| Drip | 不要（`value` を渡すと，その横の位置に落ちる） | 押すたびに落ちます．`style: "typing"` では，`value` が `0.5` 以上のときに入力中の点を出します |
 | そのほか | 不要 | 押す，ポインタを重ねる，入力欄を選ぶ，境目を引くなどの操作に反応します |
 
 表28：`attachLiquid` の設定と，戻り値の機能
@@ -639,7 +641,7 @@ HTMLの属性だけでも付けられます．`attachLiquidAll()` が，`data-su
 
 使える属性は `-items`，`-value`，`-values`，`-max`，`-pattern`，`-style`，`-fill` です．
 
-- **読み込むサイズ**：名前に合わせて選べるよう，21種類すべてを読み込みます（圧縮後で約58KB）．使うパターンが決まっている場合は，`suminagashi/ripple` などを直接使うと小さく済みます．
+- **読み込むサイズ**：名前に合わせて選べるよう，21種類すべてを読み込みます（圧縮後で約59KB）．使うパターンが決まっている場合は，`suminagashi/ripple` などを直接使うと小さく済みます．
 - **`<input>` や `<img>`**：中に描けないため，囲む要素に付けてください．
 - **境目（Seam）の位置**：引いてもたわむだけで，位置は変わりません．位置を変えるときは `update({ value })` を呼んでください．
 
@@ -695,7 +697,7 @@ function Stage() {
 | `useBleed(ref, options)`，`useBlot(ref, options)` | `progress` が変わると，文章の滲みや，覆う墨が続けて動きます |
 | `useCrest(ref, options)` | 波形を描きます．値は，戻り値の `current` から `setValues` で渡します |
 | `useSeam(ref, options)`，`useLens(ref, options)` | `ratio` や `activeIndex` が変わると，境目や点が動きます |
-| `useWell(ref, options)` | `open` が `true` の間，`target` の要素（ref も可）に注目させます |
+| `useWell(ref, options)` | `open` が `true` の間，`target` の要素（ref も可）に注目させます．`target` を省くと全体を覆います |
 | `useWeir(ref, options)` | `values` や `maxValue` が変わると，グラフが動きます |
 | `useDrip(ref, options)` | 雫を描きます．戻り値の `current` から `drop` を呼びます |
 | `useLiquid(ref, design, options)` | 名前を指定して付けます．`value`，`values`，`max`，`items` が変わると続けて動き，それ以外が変わると付け直します |
