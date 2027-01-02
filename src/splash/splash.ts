@@ -844,9 +844,11 @@ export class Splash {
         options.radius !== undefined && Number.isFinite(options.radius) && options.radius > 0
           ? options.radius
           : undefined;
+      needsRedraw = true;
     }
     if (options.viscosity !== undefined) {
       this.#viscosity = clampUnit(options.viscosity, this.#viscosity);
+      needsRedraw = true;
     }
     if (options.bleed !== undefined) {
       const nextBleed = nonNegativeOr(options.bleed, this.#bleed);

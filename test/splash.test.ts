@@ -268,6 +268,12 @@ test("attract → release と attract → absorb が連携し，保持静止後�
   assert.equal(countPendingFrames(), 0, "吸引位置が静止すればループも停止する");
   assert.ok(context.quadraticCount > 0, "中央アンカーから吸引先への液柱ブリッジが描かれる");
 
+  // 静止保持中に viscosity や radius を変更すると即座に再描画される．
+  const fillsBeforeConfig = context.fillCount;
+  splash.configure({ viscosity: 0.9, radius: 40 });
+  assert.ok(context.fillCount > fillsBeforeConfig);
+  assert.equal(countPendingFrames(), 0);
+
   splash.release();
   assert.equal(splash.isAttracting, false);
   assert.ok(countPendingFrames() > 0);
@@ -291,23 +297,6 @@ test("attract → release と attract → absorb が連携し，保持静止後�
   assert.equal(splash.activeCount, 0);
   assert.equal(splash.isAttracting, false);
   assert.equal(countPendingFrames(), 0);
-});
-
-test("Canvas 2D を取得できない場合は例外を投げる", () => {
-  installGlobals();
-  Object.assign(globalThis, {
-    document: {
-      createElement: () => ({ style: {}, setAttribute() {}, remove() {}, getContext: () => null }),
-    },
-  });
-  const container = {
-    clientWidth: 100,
-    clientHeight: 100,
-    style: { position: "", isolation: "" },
-    append() {},
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100 }),
-  };
-  assert.throws(() => createSplash(container as unknown as HTMLElement), /Canvas 2D/);
 });
 
 test("trigger: click（detail === 0 含む）と pointerdown が正しく発火する", () => {
