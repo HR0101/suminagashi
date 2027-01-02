@@ -3,6 +3,7 @@ import { afterEach, test } from "node:test";
 import { createVeil, type Veil, type VeilEdge, type VeilOptions } from "../src/veil/index.js";
 import {
   countPendingFrames,
+  interruptLastUpdate,
   reducedMotion,
   reportedErrors,
   runUntilIdle,
@@ -160,4 +161,25 @@ test("登録先が例外を投げても，膜は最後まで動き，ほかの�
   assert.equal(veil.progress, 1);
   assert.equal(values.at(-1), 1);
   assert.ok(reportedErrors.length > errorCount);
+});
+
+test("最後の通知の中で閉じ始めても，最後まで閉じる", () => {
+  let veil!: Veil;
+  interruptLastUpdate(
+    (onUpdate) => {
+      ({ veil } = createStage());
+      veil.onUpdate(onUpdate);
+      veil.open();
+    },
+    () => veil.close(),
+  );
+  assert.equal(veil.progress, 0);
+});
+
+test("通知の中で同じ割合を渡し続けても，静止すれば止まる", () => {
+  const { veil } = createStage();
+  veil.onUpdate(() => veil.to(0.6));
+  veil.to(0.6);
+  runUntilIdle();
+  assert.equal(veil.progress, 0.6);
 });

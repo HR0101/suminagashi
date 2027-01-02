@@ -1,7 +1,7 @@
 // ツールチップ・ポップオーバー・ドロップダウン・トースト・モーダル・バッジ向けの，
 // 吹き出し首と湧き出し分離（callout / bud）を単一閉パスで描く液体オーバーレイ．
 
-import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { measureFrame, placeBackdrop, toLocalRect, type Backdrop } from "../core/backdrop.js";
 import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -739,7 +739,10 @@ export class Plume {
       this.#neck.target = this.#progress.current >= PINCH_OFF_PROGRESS ? 0 : 1;
     }
     this.#progress.target = 1;
-    this.#wake();
+    // すでに開いて静止しているときに起こすと，通知の中から呼ばれたときに止まらなくなる．
+    if (!this.#isAtRest()) {
+      this.#wake();
+    }
   }
 
   /** オーバーレイを閉じる． */
@@ -1040,13 +1043,7 @@ export class Plume {
     }
     const cw = nonNegativeOr(this.#container.clientWidth, 0);
     const ch = nonNegativeOr(this.#container.clientHeight, 0);
-    const rect =
-      typeof this.#container.getBoundingClientRect === "function"
-        ? this.#container.getBoundingClientRect()
-        : undefined;
-    const c = this.#container as Partial<HTMLElement>;
-    const ox = rect ? finiteOr(rect.left, 0) + finiteOr(c.clientLeft, 0) - finiteOr(c.scrollLeft, 0) : 0;
-    const oy = rect ? finiteOr(rect.top, 0) + finiteOr(c.clientTop, 0) - finiteOr(c.scrollTop, 0) : 0;
+    const frame = measureFrame(this.#container);
 
     let px: number;
     let py: number;
@@ -1056,12 +1053,12 @@ export class Plume {
     const target = this.#panelSource;
     if (target === undefined || isElement(target)) {
       const el = target ?? this.#container;
-      const r = target && isElement(target) ? target.getBoundingClientRect() : undefined;
+      const r = target && toLocalRect(frame, target.getBoundingClientRect());
       const w = r ? nonNegativeOr(r.width, nonNegativeOr(el.clientWidth, 0)) : cw;
       const h = r ? nonNegativeOr(r.height, nonNegativeOr(el.clientHeight, 0)) : ch;
       const base = this.#radius ?? readCornerRadius(el, w, h) ?? DEFAULT_RADIUS;
-      px = (r ? finiteOr(r.left, ox) - ox : 0) + w / 2;
-      py = (r ? finiteOr(r.top, oy) - oy : 0) + h / 2;
+      px = (r ? finiteOr(r.x, 0) : 0) + w / 2;
+      py = (r ? finiteOr(r.y, 0) : 0) + h / 2;
       hw = Math.max(w / 2 + this.#padding, 0);
       hh = Math.max(h / 2 + this.#padding, 0);
       rad = Math.max(base + (this.#radius === undefined ? this.#padding : 0), 0);
@@ -1094,11 +1091,11 @@ export class Plume {
         ax = cw;
       }
     } else if (isElement(anchor)) {
-      const r = anchor.getBoundingClientRect();
+      const r = toLocalRect(frame, anchor.getBoundingClientRect());
       const w = nonNegativeOr(r.width, nonNegativeOr(anchor.clientWidth, 0));
       const h = nonNegativeOr(r.height, nonNegativeOr(anchor.clientHeight, 0));
-      const left = finiteOr(r.left, ox + px) - ox;
-      const top = finiteOr(r.top, oy + py) - oy;
+      const left = finiteOr(r.x, px);
+      const top = finiteOr(r.y, py);
       ax = clamp(px, left, left + w);
       ay = clamp(py, top, top + h);
     } else {

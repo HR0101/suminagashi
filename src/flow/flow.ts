@@ -1,7 +1,7 @@
 // タブ・セグメント・ナビ選択間を，液体のように伸びて流れるハイライトで結ぶ．
 // 先行する液滴と遅れて追従する液滴の 2 つを FluidSurface で融合させ，移動時のくびれと合流を表す．
 
-import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { measureFrame, placeBackdrop, toLocalRect, type Backdrop } from "../core/backdrop.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -369,18 +369,14 @@ export class Flow {
     if (element.isConnected === false) {
       return undefined;
     }
-    const containerRect = this.#container.getBoundingClientRect();
-    const elementRect = element.getBoundingClientRect();
-    const originX = containerRect.left + this.#container.clientLeft - this.#container.scrollLeft;
-    const originY = containerRect.top + this.#container.clientTop - this.#container.scrollTop;
-    const halfWidth = elementRect.width / 2 + this.#padding;
-    const halfHeight = elementRect.height / 2 + this.#padding;
-    const radius = this.#options.radius ?? readCornerRadius(element, elementRect.width, elementRect.height) + this.#padding;
+    const frame = measureFrame(this.#container);
+    const { x, y, width, height } = toLocalRect(frame, element.getBoundingClientRect());
+    const radius = this.#options.radius ?? readCornerRadius(element, width, height) + this.#padding;
     return {
-      centerX: elementRect.left - originX + elementRect.width / 2,
-      centerY: elementRect.top - originY + elementRect.height / 2,
-      halfWidth,
-      halfHeight,
+      centerX: x + width / 2,
+      centerY: y + height / 2,
+      halfWidth: width / 2 + this.#padding,
+      halfHeight: height / 2 + this.#padding,
       radius: Math.max(radius, 0),
     };
   }

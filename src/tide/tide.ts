@@ -4,7 +4,7 @@
 // 1つの揺れ方は，両端が自由に動く水面の波 cos(nπs) で，それぞれを独立したばねとして厳密解で進める．
 // どの揺れ方も境界線に沿った平均が0なので，波打っている間も，塗る面積は割合と一致する．
 
-import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { placeBackdrop, readPixelRatio, type Backdrop } from "../core/backdrop.js";
 import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { prefersReducedMotion } from "../core/motionPreference.js";
 import { Spring } from "../core/springSolver.js";
@@ -161,6 +161,10 @@ export class Tide {
    */
   to(values: readonly number[]): void {
     const positions = toPositions(values);
+    // 同じ割合を渡されるたびに起こすと，通知の中から呼ばれたときに止まらなくなる．
+    if (this.#isHeadingTo(positions)) {
+      return;
+    }
     if (prefersReducedMotion()) {
       this.#jumpTo(positions);
     } else {
@@ -238,6 +242,20 @@ export class Tide {
     }
   }
 
+  /** すでに同じ割合へ向かっているか，着いているかどうか． */
+  #isHeadingTo(positions: readonly number[]): boolean {
+    const boundaries = this.#boundaries;
+    const isSnapping = prefersReducedMotion();
+    return (
+      boundaries.length === positions.length &&
+      boundaries.every(
+        ({ position }, index) =>
+          position.target === positions[index] &&
+          (!isSnapping || position.current === position.target),
+      )
+    );
+  }
+
   #jumpTo(positions: readonly number[]): void {
     this.#matchCount(positions.length);
     this.#boundaries.forEach(({ position }, index) => position.jumpTo(positions[index]!));
@@ -273,7 +291,7 @@ export class Tide {
       matchWaves(boundary, this.#modes);
     }
     // Canvasの大きさを変えると中身が消えるため，次のフレームを待たずに描く．
-    this.#fitCanvas(readPixelRatio());
+    this.#fitCanvas(readDrawingRatio());
     this.#draw(0);
   }
 
@@ -348,7 +366,7 @@ export class Tide {
 
   readonly #draw: FrameTask = () => {
     // 画素の細かさは，別の画面へ移すと変わるため毎回確かめる．
-    const pixelRatio = readPixelRatio();
+    const pixelRatio = readDrawingRatio();
     if (pixelRatio !== this.#pixelRatio && this.#across > 0) {
       this.#fitCanvas(pixelRatio);
     }
@@ -464,8 +482,9 @@ function spreadPhase(order: number, count: number): number {
   return (Math.PI * order * order) / count;
 }
 
-function readPixelRatio(): number {
-  return Math.min(Math.max(devicePixelRatio, 1), MAX_PIXEL_RATIO);
+/** 1px を何画素で描くか．細かすぎる画面では，見た目が変わらない範囲に抑える． */
+function readDrawingRatio(): number {
+  return Math.min(Math.max(readPixelRatio(), 1), MAX_PIXEL_RATIO);
 }
 
 /** 境界線の長さに合う揺れ方を，長い波から順に用意する． */

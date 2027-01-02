@@ -9,6 +9,7 @@ import {
 import {
   advanceFrame,
   countPendingFrames,
+  interruptLastUpdate,
   reducedMotion,
   runUntilIdle,
 } from "./fakeBrowser.js";
@@ -571,4 +572,26 @@ test("アニメーション途中の immediate: true / set() でループが即�
   assert.equal(countPendingFrames(), 0);
   assert.equal(updates.length, countBeforeSetFalse + 1);
   assert.equal(updates.at(-1), 0);
+});
+
+test("最後の通知の中で閉じ始めても，最後まで閉じる", () => {
+  let plume!: Plume;
+  interruptLastUpdate(
+    (onUpdate) => {
+      ({ plume } = createStage());
+      plume.onUpdate(onUpdate);
+      plume.open();
+    },
+    () => plume.close(),
+  );
+  assert.equal(plume.isOpen, false);
+  assert.equal(plume.progress, 0);
+});
+
+test("通知の中で開き続けるように伝えても，静止すれば止まる", () => {
+  const { plume } = createStage();
+  plume.onUpdate(() => plume.open());
+  plume.open();
+  runUntilIdle();
+  assert.equal(plume.progress, 1);
 });

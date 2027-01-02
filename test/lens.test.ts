@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createLens } from "../src/lens/index.js";
 import { computeDockScales } from "../src/lens/lens.js";
-import { countPendingFrames, runUntilIdle } from "./fakeBrowser.js";
+import { advanceFrame, countPendingFrames, runUntilIdle } from "./fakeBrowser.js";
 import { asElement, createMockElement, withDom } from "./_extendedDomMock.js";
 
 test("Lens: computeDockScales peaks at focus index and returns 1 when unfocused", () => {
@@ -45,5 +45,29 @@ test("Lens: 位置の指示は範囲に収まり，数値でない注目は解�
     runUntilIdle();
     assert.equal(countPendingFrames(), 0);
     assert.equal(container.children.length, 0);
+  });
+});
+
+test("Lens: 拡大し終わったあとに注目を移すと，途中の位置を通って動く", () => {
+  withDom(() => {
+    const lens = createLens(asElement(createMockElement(280, 72)), { count: 5 });
+    lens.setFocus(0);
+    assert.equal(lens.getSnapshot().focus, 0);
+    runUntilIdle();
+    lens.setFocus(4);
+    assert.equal(lens.getSnapshot().active, true);
+    advanceFrame();
+    const { focus } = lens.getSnapshot();
+    assert.ok(focus !== null && focus > 0 && focus < 4, `${focus}`);
+    runUntilIdle();
+    assert.equal(lens.getSnapshot().focus, 4);
+
+    // 元の大きさに戻ったあとは，前の位置から滑らせない．
+    lens.setFocus(null);
+    runUntilIdle();
+    lens.setFocus(1);
+    assert.equal(lens.getSnapshot().focus, 1);
+    runUntilIdle();
+    lens.dispose();
   });
 });

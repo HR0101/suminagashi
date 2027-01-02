@@ -1,5 +1,7 @@
 import { createBleed } from "../../src/bleed/index.js";
 import { createBlot } from "../../src/blot/index.js";
+import { isLoopRunning } from "../../src/core/index.js";
+import { createCrest } from "../../src/crest/index.js";
 import { createDrip, type DripStyle } from "../../src/drip/index.js";
 import { createLens } from "../../src/lens/index.js";
 import { createSeam } from "../../src/seam/index.js";
@@ -23,10 +25,9 @@ const OPAQUE = 128;
 /** 画面上の位置に描かれている墨の濃さ（0〜255）．Canvasの外では0を返す． */
 function readAlpha(clientX: number, clientY: number): number {
   const canvas = getCanvas();
-  const { left, top, width } = canvas.getBoundingClientRect();
-  const ratio = canvas.width / width;
-  const x = Math.floor((clientX - left) * ratio);
-  const y = Math.floor((clientY - top) * ratio);
+  const { left, top, width, height } = canvas.getBoundingClientRect();
+  const x = Math.floor(((clientX - left) * canvas.width) / width);
+  const y = Math.floor(((clientY - top) * canvas.height) / height);
   return copyCanvas(canvas).getImageData(x, y, 1, 1).data[3]!;
 }
 
@@ -355,4 +356,396 @@ test("Drip: 動きを減らす設定でも，落ちた跡は時間がたつと�
     await window.setReducedMotion(false);
   }
   drip.dispose();
+});
+
+/** 要素自身と，その祖先のそれぞれに付ける，表示の拡大と縮小． */
+const SCALES = [
+  { own: "transform:scale(1.5);transform-origin:0 0", outer: "" },
+  { own: "", outer: "transform:scale(0.5);transform-origin:0 0" },
+  { own: "transform:scale(0.8, 1.4);transform-origin:0 0", outer: "zoom:1" },
+];
+
+test("Well: 拡大や縮小をした要素の中でも，枠線とスクロールがあっても穴が対象と重なる", async () => {
+  for (const { own, outer } of SCALES) {
+    const wrapper = createBox(outer);
+    const box = createBox(`${BOX};border:14px solid #ccc;overflow:auto;${own}`, wrapper);
+    createBox("height:90px", box);
+    const target = createBox("width:120px;height:50px;margin-left:60px", box);
+    createBox("height:200px", box);
+    const well = createWell(box, { padding: 0, radius: 0, fill: "#000" });
+    box.scrollTop = 60;
+    await waitFrames(2);
+    well.focusElement(target);
+    await waitUntilIdle();
+    expectHoleMatches(target);
+    well.dispose();
+    wrapper.remove();
+  }
+});
+
+test("Bleed: 拡大や縮小をした要素の中でも，文字と同じ位置と大きさで描く", async () => {
+  for (const { own, outer } of SCALES) {
+    const wrapper = createBox(outer);
+    const box = createBox(`${BOX};border:20px solid #ccc;${own}`, wrapper);
+    box.innerHTML = '<div style="font:20px/20px sans-serif;padding:40px 0 0 70px"><span>位置</span></div>';
+    const bleed = createBleed(box, { fill: "#000", roughness: 0, progress: 1 });
+    await waitFrames(3);
+    expectInkAround(box.querySelector("span")!);
+    bleed.dispose();
+    wrapper.remove();
+  }
+});
+
+/** 文字の上だけに墨があることを，行ごとに確かめる． */
+function expectInkAround(span: Element): void {
+  const margin = 10;
+  for (const { left, right, top, bottom } of span.getClientRects()) {
+    const y = (top + bottom) / 2;
+    const inside = [readAlpha(left + 2, y), readAlpha(right - 2, y), readAlpha(left + 4, top + 2)];
+    expect(inside.every((alpha) => alpha > OPAQUE), `文字の上に墨がありません: ${inside}`);
+    const outside = [readAlpha(left - margin, y), readAlpha(right + margin, y)];
+    expect(outside.every((alpha) => alpha < OPAQUE), `文字からはみ出しています: ${outside}`);
+  }
+}
+
+test("Bleed: 行の途中で折り返す行内要素に直接付けても，すべての行に描く", async () => {
+  const text = createBox("width:200px;margin:20px;font:16px/28px sans-serif");
+  const samples = [
+    // 2行目が1行目より左から始まり，左から右への幅が負になる形．
+    { before: "前置きの長い文章です", inside: "折り返す強調" },
+    { before: "前置き", inside: "三行にわたって折り返す，とても長い強調の文章をここに書きます" },
+  ];
+  for (const { before, inside } of samples) {
+    text.innerHTML = `${before}<span>${inside}</span>後ろの文章`;
+    const span = text.querySelector("span")!;
+    expect(span.getClientRects().length > 1, "折り返していません");
+    const bleed = createBleed(span, { fill: "#000", roughness: 0, progress: 1 });
+    await waitFrames(3);
+    expectInkAround(span);
+    bleed.dispose();
+    expect(span.getAttribute("style") === "", `スタイルが残っています: ${span.style.cssText}`);
+  }
+});
+
+test("Bleed: 行内要素の折り返しが，親の幅に合わせて変わっても付いていく", async () => {
+  const text = createBox("width:420px;margin:20px;font:16px/28px sans-serif");
+  text.innerHTML = "前置きの文章です<span>途中で折り返すことになる強調</span>後ろの文章";
+  const span = text.querySelector("span")!;
+  const bleed = createBleed(span, { fill: "#000", roughness: 0, progress: 1 });
+  await waitFrames(3);
+  expect(span.getClientRects().length === 1, "最初から折り返しています");
+  expectInkAround(span);
+  for (const width of [200, 420]) {
+    text.style.width = `${width}px`;
+    await waitFrames(3);
+    expectInkAround(span);
+  }
+  bleed.dispose();
+});
+
+test("Bleed: 行内要素に枠線があっても，文字と同じ位置に描く", async () => {
+  const text = createBox("margin:20px;font:20px/60px sans-serif");
+  text.innerHTML = '前<span style="border:16px solid transparent"><i>強調</i></span>後';
+  const bleed = createBleed(text.querySelector("span")!, { fill: "#000", roughness: 0, progress: 1 });
+  await waitFrames(3);
+  expectInkAround(text.querySelector("i")!);
+  bleed.dispose();
+});
+
+test("Bleed: 細い線で縁の揺れが大きくても，先端の上下が入れ替わらない", async () => {
+  const text = createBox("width:260px;margin:20px;font:20px/32px sans-serif");
+  text.textContent = "下線を引く文字";
+  const { prototype } = CanvasRenderingContext2D;
+  const original = prototype.quadraticCurveTo;
+  const ends: number[] = [];
+  prototype.quadraticCurveTo = function (...args) {
+    ends.push(args[3]);
+    original.apply(this, args);
+  };
+  try {
+    for (const style of ["underline", "strike"] as const) {
+      const bleed = createBleed(text, { style, roughness: 12, thicknessRatio: 0.04, progress: 0.3 });
+      await waitFrames(3);
+      bleed.dispose();
+    }
+  } finally {
+    prototype.quadraticCurveTo = original;
+  }
+  expect(ends.length >= 6, `描いた曲線の数: ${ends.length}`);
+  // 1行につき，右上，右下，左下の順に曲線を引く．
+  for (let index = 0; index < ends.length; index += 3) {
+    const [upper, lower] = [ends[index]!, ends[index + 1]!];
+    expect(upper <= lower + 1e-9, `先端の上下が入れ替わっています: ${upper} > ${lower}`);
+  }
+});
+
+/** 画面上の点のうち，指定した要素に当たるものを調べる． */
+function hitTest(element: Element, { left, right, top, bottom }: DOMRect): boolean[] {
+  const hits: boolean[] = [];
+  for (let y = top + 1; y < bottom; y += 2) {
+    for (let x = left + 1; x < right; x += 2) {
+      hits.push(document.elementFromPoint(x, y) === element);
+    }
+  }
+  return hits;
+}
+
+test("InkStage: 太い枠線や左右で違う枠線があっても，内側の角丸の隅まで覆う", async () => {
+  const shapes = [
+    "border:12px solid #ccc;border-radius:30px",
+    "border:12px solid #ccc;border-radius:8px",
+    "border:10px solid #ccc;border-radius:50%",
+    "border:solid #ccc;border-width:0 0 20px;border-radius:999px",
+    "border:solid #ccc;border-width:4px 24px 12px 0;border-radius:40px 10px 60px 20px / 20px 50px",
+    "border-radius:30px",
+  ];
+  for (const shape of shapes) {
+    // 中身を切り取るときにブラウザが使う形を，正しい形とみなして比べる．
+    const box = createBox(`${BOX};${shape};overflow:hidden`);
+    const filler = createBox("height:100%", box);
+    const area = box.getBoundingClientRect();
+    const expected = hitTest(filler, area);
+    box.style.overflow = "";
+    const blot = createBlot(box, { fill: "#000" });
+    await waitFrames(3);
+    const canvas = getCanvas();
+    filler.style.pointerEvents = "none";
+    canvas.style.pointerEvents = "auto";
+    const actual = hitTest(canvas, area);
+    const mismatch = actual.filter((isHit, index) => isHit !== expected[index]).length;
+    expect(mismatch <= 4, `${shape}: 形が違う点が${mismatch}個あります`);
+    blot.dispose();
+    box.remove();
+  }
+});
+
+/** Canvasが，コンテナの見えている範囲とちょうど重なっていることを確かめる． */
+function expectCanvasCoversView(box: HTMLElement, label: string): void {
+  const view = box.getBoundingClientRect();
+  const canvas = getCanvas().getBoundingClientRect();
+  expectClose(canvas.left, view.left + box.clientLeft, 0.6, `${label} 左端`);
+  expectClose(canvas.top, view.top + box.clientTop, 0.6, `${label} 上端`);
+}
+
+test("InkStage: 中身や大きさが変わっても，Canvasがスクロールできる範囲を広げたままにしない", async () => {
+  const box = createBox("width:280px;height:100px;margin:20px;overflow:auto");
+  const inner = createBox("height:300px", box);
+  const blot = createBlot(box, { fill: "#000" });
+  await waitFrames(3);
+  box.scrollTop = 200;
+  await waitFrames(3);
+  expectCanvasCoversView(box, "端までスクロール");
+  box.style.height = "200px";
+  await waitFrames(4);
+  expect(box.scrollHeight === 300, `広げたあとの中身の高さ: ${box.scrollHeight}`);
+  expectCanvasCoversView(box, "広げたあと");
+
+  inner.style.height = "80px";
+  await waitFrames(3);
+  box.scrollTop -= 1;
+  await waitFrames(4);
+  expect(box.scrollTop === 0, `スクロールが残っています: ${box.scrollTop}`);
+  expect(box.scrollHeight === 200, `縮めたあとの中身の高さ: ${box.scrollHeight}`);
+  blot.dispose();
+});
+
+test("InkStage: スクロール量が負になる向きでも，Canvasが見えている範囲に留まる", async () => {
+  const cases = [
+    { style: "", end: 1, axis: "scrollTop" },
+    { style: "direction:rtl", end: -1, axis: "scrollLeft" },
+    { style: "display:flex;flex-direction:column-reverse", end: -1, axis: "scrollTop" },
+    { style: "display:flex;flex-direction:row-reverse", end: -1, axis: "scrollLeft" },
+    { style: "display:flex;flex-direction:row-reverse;direction:rtl", end: 1, axis: "scrollLeft" },
+    { style: "writing-mode:vertical-rl", end: -1, axis: "scrollLeft" },
+  ] as const;
+  for (const { style, end, axis } of cases) {
+    const box = createBox(`width:200px;height:120px;margin:20px;overflow:auto;${style}`);
+    createBox("width:500px;height:400px;flex:none", box);
+    const blot = createBlot(box, { fill: "#000" });
+    await waitFrames(3);
+    for (const amount of [70, 1000]) {
+      box[axis] = amount * end;
+      await waitFrames(3);
+      expect(box[axis] * end >= 70, `${style}: スクロールしていません（${box[axis]}）`);
+      expectCanvasCoversView(box, `${style} ${amount}`);
+    }
+    blot.dispose();
+    box.remove();
+  }
+});
+
+test("Bleed: 下線は文字の下端，打ち消し線は中ほどに描き，進捗の分だけ伸び縮みする", async () => {
+  const text = createBox("width:260px;margin:20px;font:20px/32px sans-serif");
+  text.innerHTML = "<span>線を引く文字 1234</span>";
+  const { left, right, width, top, bottom, height } = text
+    .querySelector("span")!
+    .getBoundingClientRect();
+  const bleed = createBleed(text, { fill: "#000", roughness: 0, thicknessRatio: 0.2 });
+  const bands = { underline: [0.8, 1], strike: [0.4, 0.7] } as const;
+  for (const style of ["underline", "strike"] as const) {
+    bleed.configure({ style });
+    bleed.reveal();
+    await waitUntilIdle();
+    const columns = findInk("column", (left + right) / 2);
+    expect(columns.length === 1, `${style} の本数: ${columns.length}`);
+    const [{ start, end }] = columns as [{ start: number; end: number }];
+    expectClose(end - start, height * 0.2, 1, `${style} の太さ`);
+    const [from, to] = bands[style];
+    const isInside = start >= top + height * from - 1 && end <= top + height * to + 1;
+    expect(isInside, `${style} の位置: ${start}〜${end}（文字は ${top}〜${bottom}）`);
+    bleed.setProgress(0.5);
+    await waitUntilIdle();
+    const [half] = findInk("row", (start + end) / 2);
+    expectClose(half!.end, left + width / 2, 3, `${style} の途中の右端`);
+    bleed.clear();
+    await waitUntilIdle();
+    expect(measureShare((alpha) => alpha > 0) === 0, `${style} が clear のあとに残っています`);
+  }
+  bleed.dispose();
+});
+
+test("Blot: stamp は一部に，iris は真円で，wash は薄いところから濃くなるように描く", async () => {
+  const box = createBox("width:200px;height:200px;margin:20px");
+  const center = { x: 0.5, y: 0.5 };
+  const blot = createBlot(box, { style: "stamp", fill: "#000", origin: center, progress: 1 });
+  await waitUntilIdle();
+  const stamped = measureShare((alpha) => alpha > OPAQUE);
+  expect(stamped > 0.1 && stamped < 0.9, `stamp の広さ: ${stamped}`);
+
+  blot.configure({ style: "iris" });
+  blot.setProgress(0.5);
+  await waitUntilIdle();
+  const { left, top } = box.getBoundingClientRect();
+  const [row] = findInk("row", top + 100);
+  const [column] = findInk("column", left + 100);
+  expectClose(row!.end - row!.start, column!.end - column!.start, 1, "iris の縦横の長さ");
+  expectClose((row!.start + row!.end) / 2, left + 100, 1, "iris の中心");
+
+  blot.configure({ style: "wash" });
+  await waitUntilIdle();
+  expectClose(readAlpha(left + 100, top + 100), OPAQUE, 4, "wash の途中の濃さ");
+  blot.spread();
+  await waitUntilIdle();
+  expect(measureShare((alpha) => alpha > 250) === 1, "wash が最後まで覆っていません");
+  blot.retract();
+  await waitUntilIdle();
+  expect(measureShare((alpha) => alpha > 0) === 0, "縮めたあとに残っています");
+  blot.dispose();
+});
+
+test("Well: 窪みは余白の分だけ大きく角を丸めて塗り，crater はその外に縁も描く", async () => {
+  const box = createBox(`${BOX};position:relative`);
+  box.innerHTML = '<b style="position:absolute;left:80px;top:40px;width:60px;height:40px"></b>';
+  const target = box.querySelector("b")!;
+  const { left, right, top, bottom } = target.getBoundingClientRect();
+  const well = createWell(box, { style: "sink", fill: "#000", padding: 8, radius: 12 });
+  well.focusElement(target);
+  await waitUntilIdle();
+  const middle = (top + bottom) / 2;
+  const sink = findInk("row", middle);
+  expect(sink.length === 1, `sink の範囲の数: ${sink.length}`);
+  expectClose(sink[0]!.start, left - 8, 0.6, "sink の左端");
+  expectClose(sink[0]!.end, right + 8, 0.6, "sink の右端");
+  expect(readAlpha(left - 7, top - 7) < OPAQUE, "角が丸まっていません");
+  well.configure({ style: "crater" });
+  await waitUntilIdle();
+  expect(findInk("row", middle).length === 3, "crater の左右に縁がありません");
+  expect(findInk("column", (left + right) / 2).length === 3, "crater の上下に縁がありません");
+  well.clear();
+  await waitUntilIdle();
+  expect(measureShare((alpha) => alpha > 0) === 0, "閉じたあとに残っています");
+  well.dispose();
+});
+
+test("Crest: 値の大きさに応じた高さで，上下の中央から描く", async () => {
+  const box = createBox("width:300px;height:100px;margin:20px");
+  const { left, top } = box.getBoundingClientRect();
+  const crest = createCrest(box, { bands: 3, style: "bars", fill: "#000", amplitude: 0.8 });
+  const readHeights = (): number[] =>
+    [50, 150, 250].map((x) => {
+      const ranges = findInk("column", left + x);
+      expect(ranges.length === 1, `${x}px の範囲の数: ${ranges.length}`);
+      expectClose((ranges[0]!.start + ranges[0]!.end) / 2, top + 50, 1, "上下の中央");
+      return ranges[0]!.end - ranges[0]!.start;
+    });
+  crest.setValues([0.25, 1, 0.5]);
+  await waitUntilIdle();
+  for (const [index, height] of readHeights().entries()) {
+    expectClose(height, [20, 80, 40][index]!, 1.5, `${index + 1}本目の高さ`);
+  }
+  crest.configure({ style: "mirror" });
+  await waitUntilIdle();
+  const [peak] = findInk("column", left + 150);
+  expectClose(peak!.end - peak!.start, 77, 2, "mirror の中央の高さ");
+  crest.configure({ style: "ribbon" });
+  await waitUntilIdle();
+  expect(findInk("column", left + 75).length === 1, "ribbon の線がありません");
+  crest.dispose();
+});
+
+test("墨の8種は，動きを減らす設定でも止まり，破棄すると要素が元どおりになる", async () => {
+  const operations: Record<string, (box: HTMLElement) => { dispose(): void }> = {
+    bleed(box) {
+      const bleed = createBleed(box, { style: "redact" });
+      bleed.reveal();
+      return bleed;
+    },
+    blot(box) {
+      const blot = createBlot(box, { irregularity: 0.2 });
+      blot.spread({ x: 0, y: 1 });
+      return blot;
+    },
+    crest(box) {
+      const crest = createCrest(box);
+      crest.setLevel(1);
+      return crest;
+    },
+    seam(box) {
+      const seam = createSeam(box);
+      seam.setRatio(0.8);
+      seam.push();
+      return seam;
+    },
+    well(box) {
+      const well = createWell(box);
+      well.focusElement(box.querySelector("span")!);
+      return well;
+    },
+    lens(box) {
+      const lens = createLens(box, { count: 4 });
+      lens.setFocus(2);
+      return lens;
+    },
+    weir(box) {
+      const weir = createWeir(box, { values: [1, 2] });
+      weir.setValues([2, 1]);
+      return weir;
+    },
+    drip(box) {
+      const drip = createDrip(box, { traceDuration: 0.2 });
+      drip.drop();
+      return drip;
+    },
+  };
+  for (const isReduced of [false, true]) {
+    await window.setReducedMotion(isReduced);
+    try {
+      for (const [name, operate] of Object.entries(operations)) {
+        const box = createBox(`${BOX};color:red`);
+        box.innerHTML = "<span>墨</span>";
+        const before = box.outerHTML;
+        const instance = operate(box);
+        await waitUntilIdle();
+        expect(getCanvas().width > 0, `${name} のCanvasに大きさがありません`);
+        operate(box).dispose();
+        instance.dispose();
+        await waitFrames(2);
+        expect(box.outerHTML === before, `${name} の破棄後: ${box.outerHTML}`);
+        expect(!isLoopRunning(), `${name} のループが残っています`);
+        box.remove();
+      }
+    } finally {
+      await window.setReducedMotion(false);
+    }
+  }
 });

@@ -1,7 +1,14 @@
 // animate で動く要素の背後に，同じ動きをする液体を描く．
 // 液体は背面のCanvasに描き，要素の文字や操作は通常のDOMのまま残す．
 
-import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import {
+  measureFrame,
+  placeBackdrop,
+  readPixelRatio,
+  toLocalRect,
+  type Backdrop,
+  type LocalFrame,
+} from "../core/backdrop.js";
 import { startTask, type FrameTask } from "../core/frameLoop.js";
 import { animate, type Motion } from "../core/motion.js";
 import { onReducedMotionChange } from "../core/motionPreference.js";
@@ -194,11 +201,9 @@ export class Fluid {
     const { container, surface } = attachment;
     attachment.width = container.clientWidth;
     attachment.height = container.clientHeight;
-    const frame = container.getBoundingClientRect();
-    const originX = frame.left + container.clientLeft - container.scrollLeft;
-    const originY = frame.top + container.clientTop - container.scrollTop;
+    const frame = measureFrame(container);
     for (const member of this.#members.values()) {
-      measureMember(member, originX, originY);
+      measureMember(member, frame);
       if (!member.isOnSurface) {
         surface.addShape(member.shape, this.#findPartners(member));
         member.isOnSurface = true;
@@ -264,7 +269,7 @@ export class Fluid {
     }
     const { surface, width, height } = this.#attachment;
     // 画素の細かさは，別の画面へ移すと変わるため毎回渡す．同じなら何も起こらない．
-    surface.resize(width, height, devicePixelRatio);
+    surface.resize(width, height, readPixelRatio());
     for (const member of this.#members.values()) {
       updateShape(member);
     }
@@ -293,14 +298,14 @@ function allowsBond({ options: { bondTo } }: Member, other: Member): boolean {
 }
 
 /** 要素の配置を読み取る．今の移動量を差し引き，動かす前の中心を求める． */
-function measureMember(member: Member, originX: number, originY: number): void {
+function measureMember(member: Member, frame: LocalFrame): void {
   const { element } = member;
-  const { left, top, width, height } = element.getBoundingClientRect();
+  const { x, y, width, height } = toLocalRect(frame, element.getBoundingClientRect());
   const { transform, borderTopLeftRadius } = getComputedStyle(element);
   const applied = new DOMMatrix(transform);
   // 拡大と回転は中心を動かさないため，中心の位置から移動量だけを引けばよい．
-  member.homeX = left + width / 2 - applied.e - originX;
-  member.homeY = top + height / 2 - applied.f - originY;
+  member.homeX = x + width / 2 - applied.e;
+  member.homeY = y + height / 2 - applied.f;
   member.halfWidth = element.offsetWidth / 2;
   member.halfHeight = element.offsetHeight / 2;
   const radius = parseFloat(borderTopLeftRadius);

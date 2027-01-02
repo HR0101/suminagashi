@@ -155,10 +155,12 @@ export class Veil {
       return;
     }
     const delta = clamped - this.#progress.target;
-    this.#progress.target = clamped;
-    if (Math.abs(delta) > 0) {
-      this.#injectWave(0.5, delta * WAVE_BASE_SPEED * 0.8);
+    // 同じ割合を渡されるたびに起こすと，通知の中から呼ばれたときに止まらなくなる．
+    if (delta === 0) {
+      return;
     }
+    this.#progress.target = clamped;
+    this.#injectWave(0.5, delta * WAVE_BASE_SPEED * 0.8);
     this.#wake();
   }
 

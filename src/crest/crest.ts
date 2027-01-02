@@ -131,7 +131,7 @@ export class Crest {
       isSettled: () => this.#isSettled,
       draw: (context, width, height) => this.#draw(context, width, height),
     });
-    this.#stage.refresh();
+    this.#stage.start();
   }
 
   /** 値の列（それぞれ0〜1）を渡す．長さは bands と違ってもよい． */

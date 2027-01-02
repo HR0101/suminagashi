@@ -94,7 +94,7 @@ export class Seam {
         this.#ratio.isAtRest() && this.#deflection.isAtRest() && this.#focus.isAtRest(),
       draw: (context, width, height) => this.#draw(context, width, height),
     });
-    this.#stage.refresh();
+    this.#stage.start();
   }
 
   /** 境目の位置（0.05〜0.95）を変える．focus は，線の上で最もたわむ位置（0〜1）． */

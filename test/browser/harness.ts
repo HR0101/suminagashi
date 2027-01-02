@@ -5,6 +5,7 @@ declare global {
   interface Window {
     runTests: () => Promise<{ name: string; error?: string }[]>;
     sendMouse: (action: "move" | "down" | "up", ...values: unknown[]) => Promise<void>;
+    sendKey: (key: string) => Promise<void>;
     setReducedMotion: (isReduced: boolean) => Promise<void>;
   }
 }
@@ -102,9 +103,13 @@ export function copyCanvas(source: HTMLCanvasElement): CanvasRenderingContext2D 
 export function findInk(direction: "row" | "column", position: number): InkRange[] {
   const canvas = getCanvas();
   const frame = canvas.getBoundingClientRect();
-  const ratio = canvas.width / frame.width;
+  const ratioX = canvas.width / frame.width;
+  const ratioY = canvas.height / frame.height;
   const isRow = direction === "row";
-  const offset = Math.round((position - (isRow ? frame.top : frame.left)) * ratio);
+  const ratio = isRow ? ratioX : ratioY;
+  const offset = Math.round(
+    isRow ? (position - frame.top) * ratioY : (position - frame.left) * ratioX,
+  );
   const length = isRow ? canvas.width : canvas.height;
   const { data } = copyCanvas(canvas).getImageData(
     isRow ? 0 : offset,

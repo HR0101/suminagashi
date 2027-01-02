@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { advanceFrame, countPendingFrames, reducedMotion, runUntilIdle } from "./fakeBrowser.js";
+import {
+  advanceFrame,
+  countPendingFrames,
+  interruptLastUpdate,
+  reducedMotion,
+  runUntilIdle,
+} from "./fakeBrowser.js";
 import { createTide, type Tide, type TideOptions } from "../src/tide/index.js";
 
 const WIDTH = 700;
@@ -335,4 +341,33 @@ test("onUpdate は動いている間の割合を伝え，破棄すると何も�
   tide.push(0);
   assert.equal(countPendingFrames(), 0);
   assert.equal(container.style.isolation, "");
+});
+
+test("最後の通知の中で次の割合を渡しても，そこまで動く", () => {
+  const savedRandom = Math.random;
+  // 波を立てる場所を固定し，同じ動きを再現できるようにする．
+  Math.random = () => 0.3;
+  try {
+    let stage!: Stage;
+    interruptLastUpdate(
+      (onUpdate) => {
+        stage = createStage({ values: [1, 1] });
+        runUntilIdle();
+        stage.tide.onUpdate(onUpdate);
+        stage.tide.to([3, 1]);
+      },
+      () => stage.tide.to([1, 3]),
+    );
+    assert.deepEqual(stage.tide.shares, [0.25, 0.75]);
+  } finally {
+    Math.random = savedRandom;
+  }
+});
+
+test("通知の中で同じ割合を渡し続けても，静止すれば止まる", () => {
+  const { tide } = createStage({ values: [1, 1] });
+  tide.onUpdate(() => tide.to([3, 1]));
+  tide.to([3, 1]);
+  runUntilIdle();
+  assert.deepEqual(tide.shares, [0.75, 0.25]);
 });
