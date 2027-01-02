@@ -942,6 +942,9 @@ export class Plume {
   }
 
   #snapTo(progress: number, neck: number): void {
+    const prev = this.progress;
+    stopTask(this.#advance);
+    stopTask(this.#draw);
     this.#applyMeasured(true);
     this.#progress.jumpTo(progress);
     this.#neck.jumpTo(neck);
@@ -949,12 +952,15 @@ export class Plume {
       h.jumpTo(0);
     }
     this.#draw(0);
-    this.#notify();
+    if (this.progress !== prev) {
+      this.#notify();
+    }
   }
 
   #snapReduced(): void {
     const prev = this.progress;
     stopTask(this.#advance);
+    stopTask(this.#draw);
     this.#applyMeasured(true);
     this.#progress.jumpTo(this.#isOpen ? 1 : 0);
     this.#neck.jumpTo(this.#isOpen && this.#style === "bud" ? 0 : 1);
@@ -1210,9 +1216,13 @@ export class Plume {
       const iso = Math.min(thw, thh) * posT;
       const t = clamp((p - STRETCH_START) / (STRETCH_END - STRETCH_START), 0, 1);
       const stretch = t * t * (3 - 2 * t);
-      hw = Math.max((iso + (thw - iso) * stretch) * overshoot, 0.5);
-      hh = Math.max((iso + (thh - iso) * stretch) * overshoot, 0.5);
+      hw = Math.max(iso + (thw - iso) * stretch, 0.5);
+      hh = Math.max(iso + (thh - iso) * stretch, 0.5);
       radius = clamp(iso + (tr - iso) * stretch, 0, Math.min(hw, hh));
+    } else if (!isReduced && overshoot > 1) {
+      hw = Math.max(thw * overshoot, 0.5);
+      hh = Math.max(thh * overshoot, 0.5);
+      radius = clamp(tr * overshoot, 0, Math.min(hw, hh));
     }
 
     const r = clamp(radius, 0, Math.min(hw, hh));

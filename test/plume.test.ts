@@ -526,3 +526,49 @@ test("OS の reduced-motion 変更通知（onReducedMotionChange）で動作中�
     Object.assign(globalThis, { matchMedia: originalMatchMedia });
   }
 });
+
+test("アニメーション途中の immediate: true / set() でループが即停止し onUpdate が重複発火しない", () => {
+  const { plume } = createStage({
+    panel: { x: 80, y: 40, width: 160, height: 60 },
+    anchor: { x: 160, y: 140 },
+  });
+  const updates: number[] = [];
+  plume.onUpdate((value) => updates.push(value));
+
+  plume.open();
+  advanceFrame();
+  assert.ok(countPendingFrames() > 0);
+  const countBeforeClose = updates.length;
+
+  plume.close({ immediate: true });
+  assert.equal(plume.progress, 0);
+  assert.equal(countPendingFrames(), 0);
+  assert.equal(updates.length, countBeforeClose + 1);
+  assert.equal(updates.at(-1), 0);
+
+  // 追加フレームを進めても余分な #advance や重複通知は起きない．
+  advanceFrame();
+  assert.equal(updates.length, countBeforeClose + 1);
+
+  plume.open();
+  advanceFrame();
+  const countBeforeSet = updates.length;
+  plume.set(true);
+  assert.equal(plume.progress, 1);
+  assert.equal(countPendingFrames(), 0);
+  assert.equal(updates.length, countBeforeSet + 1);
+  assert.equal(updates.at(-1), 1);
+
+  advanceFrame();
+  assert.equal(updates.length, countBeforeSet + 1);
+
+  // set(false) でも同様に即時停止し重複通知しない．
+  plume.close();
+  advanceFrame();
+  const countBeforeSetFalse = updates.length;
+  plume.set(false);
+  assert.equal(plume.progress, 0);
+  assert.equal(countPendingFrames(), 0);
+  assert.equal(updates.length, countBeforeSetFalse + 1);
+  assert.equal(updates.at(-1), 0);
+});
