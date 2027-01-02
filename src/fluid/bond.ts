@@ -58,6 +58,11 @@ export class Bond {
     return this.#isJoined;
   }
 
+  /** 糸が見えているかどうか．切れたあとも，縮み終えるまでは見えている． */
+  get isVisible(): boolean {
+    return this.#gap > 0 && this.#reach.current > 0;
+  }
+
   /** 経過時間だけ進める．糸の形がまだ変わり続ける場合は true を返す． */
   step(settings: BondSettings, deltaSeconds: number): boolean {
     if (this.#isNew) {
@@ -101,10 +106,10 @@ export class Bond {
 
   /** 糸が見える状態なら，両側から伸びる2本を書き込んで true を返す． */
   writeStrands(settings: BondSettings, strandA: FluidStrand, strandB: FluidStrand): boolean {
-    const reach = Math.max(this.#reach.current, 0);
-    if (this.#gap <= 0 || reach === 0) {
+    if (!this.isVisible) {
       return false;
     }
+    const reach = this.#reach.current;
     const { shapeA, shapeB } = this;
     const stretch = Math.min(this.#gap / settings.tearDistance, 1);
     const thinness = 1 - (1 - stretch) * this.#hold;
@@ -121,7 +126,9 @@ export class Bond {
       rootRadius,
     );
     // 完全に縮んだときは，先端の丸みまで本体の中に隠れる位置にする．
-    const tipOffset = (this.#gap / 2) * reach - tipRadius * Math.max(1 - reach, 0);
+    // 切れたあとに図形が遠くへ離れても，糸は切れたときの長さから縮み始める．
+    const span = Math.min(this.#gap, settings.tearDistance);
+    const tipOffset = (span / 2) * reach - tipRadius * Math.max(1 - reach, 0);
     // 本体どうしが触れ合う直前は，糸の分のふくらみを消してなめらかに移る．
     const closeness = Math.min(this.#gap / (settings.mergeDistance / 2 || 1), 1);
     const blend = STRAND_BLEND * closeness * Math.min(shapeA.blend, shapeB.blend);

@@ -1,4 +1,4 @@
-import { animate } from "../../src/core/index.js";
+import { animate, isLoopRunning } from "../../src/core/index.js";
 import { createFluid, Fluid } from "../../src/fluid/index.js";
 import {
   copyCanvas,
@@ -309,4 +309,104 @@ test("拡大した要素の中でも，要素と液体の位置が一致する",
   await waitUntilIdle();
   expectInkMatches(element, 1.2);
   fluid.dispose();
+});
+
+test("大きさを0まで縮めた要素は，隣の液体の形に影響しない", async () => {
+  const stage = createBox(STAGE);
+  const kept = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const shrunk = createBox(`${CIRCLE};left:138px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(kept, { bondTo: [] });
+  fluid.add(shrunk, { bondTo: [] });
+  for (const values of [{ scale: 0 }, { scale: 1, scaleX: 0 }, { scaleX: 1, scaleY: 0 }]) {
+    animate(shrunk).set(values);
+    await waitUntilIdle();
+    expectInkMatches(kept);
+  }
+  // 表示していない要素は大きさが0になり，位置も測れない．
+  animate(shrunk).set({ scaleY: 1 });
+  shrunk.style.display = "none";
+  await waitUntilIdle();
+  expectInkMatches(kept);
+  fluid.dispose();
+});
+
+test("縮んで消えるまで，隣の液体の形が1フレームで飛ばない", async () => {
+  const stage = createBox(STAGE);
+  const kept = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const shrunk = createBox(`${CIRCLE};left:138px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(kept, { bondTo: [] });
+  fluid.add(shrunk, { bondTo: [] });
+  const ends: number[] = [];
+  for (const scale of [0.02, 0.01, 0.005, 0]) {
+    animate(shrunk).set({ scale });
+    await waitUntilIdle();
+    ends.push(findInk("row", getCenter(kept).y)[0]!.end);
+  }
+  ends.slice(1).forEach((end, index) => {
+    expectClose(end, ends[index]!, 0.75, `${index + 2}番目の大きさでの右端`);
+  });
+  fluid.dispose();
+});
+
+test("文書から外した要素の液体は消え，ほかの液体の形も位置も変えない", async () => {
+  // 測れない要素の位置を画面の左上とみなすと，kept のすぐ右に来る配置にする．
+  const stage = createBox(`${STAGE};position:absolute;left:-170px;top:-30px`);
+  const kept = createBox(`${CIRCLE};left:100px;top:0`, stage);
+  const removed = createBox(`${CIRCLE};left:300px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(kept);
+  fluid.add(removed);
+  await waitUntilIdle();
+  removed.remove();
+  fluid.refresh();
+  await waitUntilIdle();
+  expectInkMatches(kept);
+  const row = removed.offsetTop + stage.getBoundingClientRect().top + 230;
+  expect(findInk("row", row).length === 0, "外した要素の液体が残っています");
+  stage.append(removed);
+  await waitUntilIdle();
+  expectInkMatches(removed);
+  fluid.dispose();
+});
+
+test("破棄や detach をすると，予約していた描画もすぐに止まる", async () => {
+  const stage = createBox(STAGE);
+  const left = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const right = createBox(`${CIRCLE};left:170px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(left);
+  fluid.add(right);
+  await waitUntilIdle();
+  for (const method of ["detach", "dispose"] as const) {
+    fluid.bond(left, right);
+    expect(isLoopRunning(), "描画が予約されていません");
+    fluid[method]();
+    expect(!isLoopRunning(), `${method} のあとも，描画の予約が残っています`);
+    fluid.attach(stage);
+    fluid.add(left);
+    fluid.add(right);
+    await waitUntilIdle();
+  }
+  fluid.dispose();
+});
+
+test("静止する最後の通知の中で結んだ糸も描く", async () => {
+  await window.setReducedMotion(true);
+  const stage = createBox(STAGE);
+  const [first, second, third] = [100, 400, 250].map((left) =>
+    createBox(`${CIRCLE};left:${left}px;top:200px`, stage),
+  ) as [HTMLElement, HTMLElement, HTMLElement];
+  const fluid = createFluid(stage, { onMerge: () => fluid.bond(second, third) });
+  fluid.add(first, { bondTo: [second] });
+  fluid.add(second, { bondTo: [first] });
+  fluid.add(third, { bondTo: [] });
+  await waitUntilIdle();
+  animate(second).set({ x: -222 });
+  await waitUntilIdle();
+  const count = findInk("row", getCenter(first).y).length;
+  await window.setReducedMotion(false);
+  fluid.dispose();
+  expect(count === 1, `液体の数: ${count}`);
 });
