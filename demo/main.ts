@@ -43,6 +43,7 @@ const TIDE_VOTE_STEP = 30;
 const TIDE_PUSH_STRENGTH = 0.8;
 const TIDE_AUTO_INTERVAL_MS = 420;
 const TIDE_AUTO_VOTES = { min: 10, max: 70 };
+const LENS_COUNT = 5;
 
 function getElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -186,6 +187,8 @@ cellSizeInput.addEventListener("input", () => {
   fluid.configure({ cellSize: Number(cellSizeInput.value) });
   getElement("cellSizeValue").textContent = `${cellSizeInput.value}px`;
 });
+// 監視の最初の通知より先に操作されても正しい位置へ動くよう，ここでも1回測る．
+readLayout();
 new ResizeObserver(readLayout).observe(stage);
 
 // Flow：選択タブ間を流れる液体インジケータ
@@ -645,10 +648,12 @@ getElement("crestClear").addEventListener("click", () => crest.clear());
 
 // Seam：たわむ境目．つかんで引く操作は，recipes の連動を使う．
 const seam = attachLiquid(getElement("seamBox"), "split-pane", { value: 0.5, fill: "#14181c" });
-for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seam-ratio]")) {
-  button.addEventListener("click", () =>
-    seam.update({ value: Number(button.dataset["seamRatio"]) }),
-  );
+const seamButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-seam-ratio]")];
+for (const button of seamButtons) {
+  button.addEventListener("click", () => {
+    setPressedGroup(seamButtons, button);
+    seam.update({ value: Number(button.dataset["seamRatio"]) });
+  });
 }
 
 // Well：注目させる照明
@@ -659,11 +664,22 @@ wellTargetA.addEventListener("click", () => well.focusElement(wellTargetA));
 wellTargetB.addEventListener("click", () => well.focusElement(wellTargetB));
 getElement("wellClear").addEventListener("click", () => well.clear());
 
-// Lens：位置を示す点
-const lens = createLens(getElement("lensBox"), { style: "worm", count: 5, fill: "#14181c" });
-for (const button of document.querySelectorAll<HTMLButtonElement>("[data-lens-index]")) {
-  button.addEventListener("click", () => lens.setActive(Number(button.dataset["lensIndex"])));
+// Lens：位置を示す点．ポインタに近い点は大きくする．
+const lensBox = getElement("lensBox");
+const lens = createLens(lensBox, { style: "worm", count: LENS_COUNT, fill: "#14181c" });
+const lensButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-lens-index]")];
+for (const button of lensButtons) {
+  button.addEventListener("click", () => {
+    setPressedGroup(lensButtons, button);
+    lens.setActive(Number(button.dataset["lensIndex"]));
+  });
 }
+lensBox.addEventListener("pointermove", ({ offsetX }) => {
+  // 点は，要素の幅を「点の数＋1」で分けた位置に並ぶ．
+  const interval = lensBox.clientWidth / (LENS_COUNT + 1);
+  lens.setFocus(offsetX / interval - 1);
+});
+lensBox.addEventListener("pointerleave", () => lens.setFocus(null));
 
 // Weir：小さなグラフ
 const weir = createWeir(getElement("weirBox"), {
@@ -677,9 +693,10 @@ getElement("weirPresetB").addEventListener("click", () => weir.setValues([82, 34
 
 // Drip：雫
 const drip = createDrip(getElement("dripBox"), { style: "badge", fill: "#c73e2b" });
-let dripTypingActive = false;
+const dripTypingButton = getElement("dripTyping");
 getElement("dripDrop").addEventListener("click", () => drip.drop(0.25 + Math.random() * 0.5));
-getElement("dripTyping").addEventListener("click", () => {
-  dripTypingActive = !dripTypingActive;
-  drip.setTyping(dripTypingActive);
+dripTypingButton.addEventListener("click", () => {
+  const isTyping = !drip.getSnapshot().typing;
+  drip.setTyping(isTyping);
+  dripTypingButton.setAttribute("aria-pressed", String(isTyping));
 });
