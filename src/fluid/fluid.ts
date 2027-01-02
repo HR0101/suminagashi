@@ -4,7 +4,7 @@
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
 import { startTask, type FrameTask } from "../core/frameLoop.js";
 import { animate, type Motion } from "../core/motion.js";
-import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
+import { onReducedMotionChange } from "../core/motionPreference.js";
 import type { FluidShape } from "./field.js";
 import { FluidSurface, type FluidOptions } from "./fluidSurface.js";
 
@@ -23,6 +23,8 @@ interface Member {
   readonly element: HTMLElement;
   readonly options: FluidShapeOptions;
   readonly shape: FluidShape;
+  /** bond と unbond で個別に指定した相手．bondTo より優先する． */
+  readonly bondOverrides: Map<HTMLElement, boolean>;
   motion: Motion;
   unsubscribe: () => void;
   isOnSurface: boolean;
@@ -86,6 +88,7 @@ export class Fluid {
       element,
       options,
       shape: { centerX: 0, centerY: 0, halfWidth: 0, halfHeight: 0, radius: 0, blend: 1 },
+      bondOverrides: new Map(),
       motion: animate(element),
       unsubscribe: () => {},
       isOnSurface: false,
@@ -105,11 +108,12 @@ export class Fluid {
     return this.#members.has(element);
   }
 
-  /** 登録された2つの要素を動的に糸で結ぶ． */
+  /** 登録された2つの要素を糸で結ぶ．描き始める前に呼んでもよく，attach し直しても残る． */
   bond(elementA: HTMLElement, elementB: HTMLElement): void {
     const memberA = this.#members.get(elementA);
     const memberB = this.#members.get(elementB);
     if (memberA && memberB) {
+      overrideBond(memberA, memberB, true);
       this.#attachment?.surface.bond(memberA.shape, memberB.shape);
       this.#requestDraw();
     }
@@ -120,6 +124,7 @@ export class Fluid {
     const memberA = this.#members.get(elementA);
     const memberB = this.#members.get(elementB);
     if (memberA && memberB) {
+      overrideBond(memberA, memberB, false);
       this.#attachment?.surface.unbond(memberA.shape, memberB.shape);
       this.#requestDraw();
     }
@@ -154,6 +159,9 @@ export class Fluid {
     }
     member.unsubscribe();
     this.#members.delete(element);
+    for (const other of this.#members.values()) {
+      other.bondOverrides.delete(element);
+    }
     this.#attachment?.backdrop.observer.unobserve(element);
     this.#attachment?.surface.removeShape(member.shape);
     this.#requestDraw();
@@ -239,7 +247,7 @@ export class Fluid {
   /** 既に加わっている図形のうち，互いに結ぶことを認めているものを選ぶ． */
   #findPartners(member: Member): FluidShape[] {
     return [...this.#members.values()]
-      .filter((other) => other.isOnSurface && allowsBond(member, other) && allowsBond(other, member))
+      .filter((other) => other.isOnSurface && canBond(member, other))
       .map((other) => other.shape);
   }
 
@@ -260,15 +268,23 @@ export class Fluid {
     for (const member of this.#members.values()) {
       updateShape(member);
     }
-    let isMoving = false;
-    if (prefersReducedMotion()) {
-      surface.settle();
-    } else {
-      isMoving = surface.step(deltaSeconds);
-    }
+    // 動きを減らす設定に従うかどうかは，respectReducedMotion を受け取っている surface が判断する．
+    const isMoving = surface.step(deltaSeconds);
     surface.draw();
     return isMoving;
   };
+}
+
+function overrideBond(memberA: Member, memberB: Member, isAllowed: boolean): void {
+  memberA.bondOverrides.set(memberB.element, isAllowed);
+  memberB.bondOverrides.set(memberA.element, isAllowed);
+}
+
+function canBond(memberA: Member, memberB: Member): boolean {
+  return (
+    memberA.bondOverrides.get(memberB.element) ??
+    (allowsBond(memberA, memberB) && allowsBond(memberB, memberA))
+  );
 }
 
 function allowsBond({ options: { bondTo } }: Member, other: Member): boolean {
@@ -300,11 +316,14 @@ function updateShape({ motion, shape, homeX, homeY, halfWidth, halfHeight, radiu
   const opacity = Math.min(Math.max(motion.get("opacity"), 0), 1);
   // 見えない要素の液体は描かず，ほかの図形の輪郭にも影響させない．
   const scale = opacity > 0 ? Math.max(motion.get("scale"), 0) : 0;
+  const scaleX = scale * Math.max(motion.get("scaleX"), 0);
+  const scaleY = scale * Math.max(motion.get("scaleY"), 0);
   shape.centerX = homeX + motion.get("x");
   shape.centerY = homeY + motion.get("y");
-  shape.halfWidth = halfWidth * scale;
-  shape.halfHeight = halfHeight * scale;
-  shape.radius = radius * scale;
+  shape.halfWidth = halfWidth * scaleX;
+  shape.halfHeight = halfHeight * scaleY;
+  // 縦横で倍率が違うと角は楕円になるが，液体の角は円だけなので，小さい方に合わせる．
+  shape.radius = radius * Math.min(scaleX, scaleY);
   shape.blend = opacity;
 }
 

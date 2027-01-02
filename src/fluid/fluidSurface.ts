@@ -1,5 +1,6 @@
 // Canvas 1枚に，登録した図形を液体としてまとめて描く．要素やイベントには関わらない．
 
+import { reportTaskError } from "../core/frameLoop.js";
 import { prefersReducedMotion } from "../core/motionPreference.js";
 import { Bond, type BondSettings } from "./bond.js";
 import { traceContour, type ContourBounds } from "./contour.js";
@@ -45,6 +46,8 @@ const CLEAR_MARGIN = 2;
 // 本体どうしは，つながる間隔の半分まで近づくと面で混ざる．それより遠い間は糸だけで結ぶ．
 // 混ぜ合わせの幅の1/3が，面で混ざり始める間隔になる．
 const BLEND_RANGE_PER_MERGE_DISTANCE = 1.5;
+// 位置や大きさが数値でない図形は，どの組にも入れない．
+const NO_GROUP = -1;
 
 function sanitizeNumber(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value) ? value : fallback;
@@ -58,6 +61,22 @@ function hasDrawableBounds(bounds: ContourBounds): boolean {
     Number.isFinite(bounds.bottom) &&
     bounds.right > bounds.left &&
     bounds.bottom > bounds.top
+  );
+}
+
+function isFiniteShape({ centerX, centerY, halfWidth, halfHeight }: FluidShape): boolean {
+  return (
+    Number.isFinite(centerX) &&
+    Number.isFinite(centerY) &&
+    Number.isFinite(halfWidth) &&
+    Number.isFinite(halfHeight)
+  );
+}
+
+function isWithinReach(shapeA: FluidShape, shapeB: FluidShape, reach: number): boolean {
+  return (
+    Math.abs(shapeA.centerX - shapeB.centerX) <= shapeA.halfWidth + shapeB.halfWidth + reach &&
+    Math.abs(shapeA.centerY - shapeB.centerY) <= shapeA.halfHeight + shapeB.halfHeight + reach
   );
 }
 
@@ -80,6 +99,8 @@ export class FluidSurface {
   #pixelRatio = 0;
   /** 直前に描いたクラスタ領域．次に描く前に，ここだけを消す． */
   #drawnRegions: ContourBounds[] = [];
+  /** 図形ごとの組の番号．毎フレーム作り直さずに使い回す． */
+  #groups = new Int32Array(0);
 
   constructor(canvas: FluidCanvas, options: FluidOptions = {}) {
     const context = canvas.getContext("2d") as FluidContext2D | null;
@@ -229,12 +250,7 @@ export class FluidSurface {
     for (const bond of this.#bonds) {
       const wasJoined = bond.isJoined;
       isMoving = bond.step(this.#bondSettings, deltaSeconds) || isMoving;
-      const isJoined = bond.isJoined;
-      if (!wasJoined && isJoined) {
-        this.#onMerge?.(bond.shapeA, bond.shapeB);
-      } else if (wasJoined && !isJoined) {
-        this.#onTear?.(bond.shapeA, bond.shapeB);
-      }
+      this.#notifyJoinChange(bond, wasJoined);
     }
     return isMoving;
   }
@@ -245,7 +261,9 @@ export class FluidSurface {
       return;
     }
     for (const bond of this.#bonds) {
+      const wasJoined = bond.isJoined;
       bond.settle(this.#bondSettings);
+      this.#notifyJoinChange(bond, wasJoined);
     }
   }
 
@@ -281,7 +299,10 @@ export class FluidSurface {
     }
     this.#updateStrands();
     const regions = this.#computeRegions();
-    this.#drawnRegions = regions;
+    // 太い線や影は描画範囲の外へはみ出すため，描き方を任せた場合は次に全面を消す．
+    this.#drawnRegions = this.#renderPath
+      ? [{ left: 0, top: 0, right: this.#width, bottom: this.#height }]
+      : regions;
     if (regions.length === 0) {
       return;
     }
@@ -325,6 +346,18 @@ export class FluidSurface {
     );
   }
 
+  #notifyJoinChange(bond: Bond, wasJoined: boolean): void {
+    if (bond.isJoined === wasJoined) {
+      return;
+    }
+    const listener = wasJoined ? this.#onTear : this.#onMerge;
+    try {
+      listener?.(bond.shapeA, bond.shapeB);
+    } catch (error) {
+      reportTaskError(error);
+    }
+  }
+
   #clearDrawn(): void {
     const context = this.#context;
     for (const drawn of this.#drawnRegions) {
@@ -352,77 +385,84 @@ export class FluidSurface {
     }
   }
 
-  /** 疎配置時の空白走査を避けるため，近接する図形クラスタごとに描画範囲を求める． */
+  /** 疎配置時の空白走査を避けるため，近接する図形の組ごとに描画範囲を求める． */
   #computeRegions(): ContourBounds[] {
-    const shapes = this.#scene.shapes;
-    if (shapes.length === 0) {
-      return [];
-    }
-    const margin = this.#scene.blendRange / 2 + this.#cellSize;
-    const reach = this.#scene.blendRange + this.#cellSize * 2;
-    const visited = new Uint8Array(shapes.length);
+    const { shapes, blendRange } = this.#scene;
+    const margin = blendRange / 2 + this.#cellSize;
+    this.#groupShapes(blendRange + this.#cellSize * 2);
     const regions: ContourBounds[] = [];
-    for (let start = 0; start < shapes.length; start++) {
-      if (visited[start]) {
-        continue;
-      }
-      visited[start] = 1;
-      const queue = [start];
-      let left = Infinity;
-      let top = Infinity;
-      let right = -Infinity;
-      let bottom = -Infinity;
-      while (queue.length > 0) {
-        const index = queue.pop()!;
-        const shape = shapes[index]!;
-        if (
-          !Number.isFinite(shape.centerX) ||
-          !Number.isFinite(shape.centerY) ||
-          !Number.isFinite(shape.halfWidth) ||
-          !Number.isFinite(shape.halfHeight)
-        ) {
-          continue;
+    for (let group = 0; group < shapes.length; group++) {
+      // 組の番号は，その組に入る最初の図形の番号と同じにしている．
+      if (this.#groups[group] === group) {
+        const region = this.#measureGroup(group, margin);
+        if (hasDrawableBounds(region)) {
+          regions.push(region);
         }
-        left = Math.min(left, shape.centerX - shape.halfWidth);
-        top = Math.min(top, shape.centerY - shape.halfHeight);
-        right = Math.max(right, shape.centerX + shape.halfWidth);
-        bottom = Math.max(bottom, shape.centerY + shape.halfHeight);
-        for (let otherIndex = 0; otherIndex < shapes.length; otherIndex++) {
-          if (visited[otherIndex]) {
-            continue;
-          }
-          const other = shapes[otherIndex]!;
-          if (
-            !Number.isFinite(other.centerX) ||
-            !Number.isFinite(other.centerY) ||
-            !Number.isFinite(other.halfWidth) ||
-            !Number.isFinite(other.halfHeight)
-          ) {
-            continue;
-          }
-          const isNear =
-            Math.abs(shape.centerX - other.centerX) <= shape.halfWidth + other.halfWidth + reach &&
-            Math.abs(shape.centerY - other.centerY) <= shape.halfHeight + other.halfHeight + reach;
-          const isLinked = this.#findBond(shape, other)?.isJoined ?? false;
-          if (isNear || isLinked) {
-            visited[otherIndex] = 1;
-            queue.push(otherIndex);
-          }
-        }
-      }
-      if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(right) || !Number.isFinite(bottom)) {
-        continue;
-      }
-      const region: ContourBounds = {
-        left: Math.max(left, 0) - margin,
-        top: Math.max(top, 0) - margin,
-        right: Math.min(right, this.#width) + margin,
-        bottom: Math.min(bottom, this.#height) + margin,
-      };
-      if (hasDrawableBounds(region)) {
-        regions.push(region);
       }
     }
     return regions;
+  }
+
+  /** 近くにある図形どうしと，糸でつながっている図形どうしを，同じ組にまとめる． */
+  #groupShapes(reach: number): void {
+    const { shapes } = this.#scene;
+    if (this.#groups.length < shapes.length) {
+      this.#groups = new Int32Array(shapes.length);
+    }
+    for (let index = 0; index < shapes.length; index++) {
+      this.#groups[index] = isFiniteShape(shapes[index]!) ? index : NO_GROUP;
+    }
+    for (let index = 1; index < shapes.length; index++) {
+      for (let other = 0; other < index; other++) {
+        if (isWithinReach(shapes[index]!, shapes[other]!, reach)) {
+          this.#joinGroups(index, other);
+        }
+      }
+    }
+    // 全組み合わせの糸を図形の組ごとに探し直すと重いため，つながっている糸だけを1回たどる．
+    for (const bond of this.#bonds) {
+      if (bond.isJoined) {
+        this.#joinGroups(shapes.indexOf(bond.shapeA), shapes.indexOf(bond.shapeB));
+      }
+    }
+  }
+
+  #joinGroups(indexA: number, indexB: number): void {
+    const groupA = this.#groups[indexA] ?? NO_GROUP;
+    const groupB = this.#groups[indexB] ?? NO_GROUP;
+    if (groupA === groupB || groupA === NO_GROUP || groupB === NO_GROUP) {
+      return;
+    }
+    const kept = Math.min(groupA, groupB);
+    const merged = Math.max(groupA, groupB);
+    for (let index = merged; index < this.#scene.shapes.length; index++) {
+      if (this.#groups[index] === merged) {
+        this.#groups[index] = kept;
+      }
+    }
+  }
+
+  /** 1つの組に入る図形をすべて囲む範囲．画面の外にはみ出す分は省く． */
+  #measureGroup(group: number, margin: number): ContourBounds {
+    const { shapes } = this.#scene;
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (let index = group; index < shapes.length; index++) {
+      if (this.#groups[index] === group) {
+        const { centerX, centerY, halfWidth, halfHeight } = shapes[index]!;
+        left = Math.min(left, centerX - halfWidth);
+        top = Math.min(top, centerY - halfHeight);
+        right = Math.max(right, centerX + halfWidth);
+        bottom = Math.max(bottom, centerY + halfHeight);
+      }
+    }
+    return {
+      left: Math.max(left, 0) - margin,
+      top: Math.max(top, 0) - margin,
+      right: Math.min(right, this.#width) + margin,
+      bottom: Math.min(bottom, this.#height) + margin,
+    };
   }
 }

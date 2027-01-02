@@ -237,3 +237,59 @@ test("色とつながる距離をあとから変えられる", async () => {
   expect(red === 255, `赤の値: ${red}`);
   fluid.dispose();
 });
+
+test("縦横で違う倍率にも，液体の大きさが合う", async () => {
+  const stage = createBox(STAGE);
+  const element = createBox("position:absolute;left:200px;top:200px;width:80px;height:80px", stage);
+  const fluid = createFluid(stage);
+  fluid.add(element);
+  await waitUntilIdle();
+  animate(element).to({ scaleX: 2, scaleY: 0.5 });
+  await waitUntilIdle();
+  expectInkMatches(element);
+  fluid.dispose();
+});
+
+test("描き始める前の bond も効き，付け直しても残り，unbond で外れる", async () => {
+  const stage = createBox(STAGE);
+  const left = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const right = createBox(`${CIRCLE};left:170px;top:200px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(left, { bondTo: [] });
+  fluid.add(right, { bondTo: [] });
+  fluid.bond(left, right);
+  await waitUntilIdle();
+  expect(fluid.isBonded(left, right), "add の直後に呼んだ bond が効いていません");
+  fluid.detach();
+  fluid.attach(stage);
+  await waitUntilIdle();
+  expect(fluid.isBonded(left, right), "付け直すと bond が失われます");
+  fluid.unbond(left, right);
+  fluid.detach();
+  fluid.attach(stage);
+  await waitUntilIdle();
+  expect(!fluid.isBonded(left, right), "付け直すと unbond が失われます");
+  fluid.dispose();
+});
+
+test("respectReducedMotion が false なら，動きを減らす設定でも糸が伸びる", async () => {
+  await window.setReducedMotion(true);
+  const stage = createBox(STAGE);
+  const left = createBox(`${CIRCLE};left:100px;top:200px`, stage);
+  const right = createBox(`${CIRCLE};left:170px;top:200px`, stage);
+  const fluid = createFluid(stage, { respectReducedMotion: false });
+  fluid.add(left);
+  fluid.add(right);
+  await waitUntilIdle();
+  // つながる距離（24px）は超えるが，ちぎれる距離には届かない位置まで引き離す．
+  const motion = animate(right, { respectReducedMotion: false });
+  motion.to({ x: 30 });
+  let isStretched = false;
+  for (let frame = 0; frame < 30; frame++) {
+    await waitFrames(1);
+    isStretched ||= motion.get("x") > 20 && fluid.isBonded(left, right);
+  }
+  fluid.dispose();
+  await window.setReducedMotion(false);
+  expect(isStretched, "伸びる前に糸が切れています");
+});
