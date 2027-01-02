@@ -1,7 +1,7 @@
 // ボタンリアクション・達成演出・ドラッグ吸引着水に向けた，粘性飛沫と着水フィードバックを描く．
 // 格子計算を使わずに，ばね駆動の中心核・放射サテライト・解析的くびれブリッジ・涙滴で軽量に表現する．
 
-import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { placeBackdrop, toLocalPoint, type Backdrop } from "../core/backdrop.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -156,8 +156,8 @@ function readLocalCoords(container: HTMLElement, event: Event): [x: number, y: n
   if (typeof pointer.clientX !== "number" || typeof pointer.clientY !== "number") {
     return undefined;
   }
-  const rect = container.getBoundingClientRect();
-  return [pointer.clientX - rect.left, pointer.clientY - rect.top];
+  const { x, y } = toLocalPoint(container, pointer.clientX, pointer.clientY);
+  return [x, y];
 }
 
 /** 速度方向へ伸びる涙滴（stretch === 0 時は真円）を時計回りの 4 セグメントベジェ閉パスとして追加する． */

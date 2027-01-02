@@ -653,3 +653,35 @@ test("Canvas 2D コンテキスト取得不可時に明示的な Error を投げ
   const container = new MockScrollContainer();
   assert.throws(() => createSwell(container as unknown as HTMLElement), Error);
 });
+
+test("画面の外ではスクロールしても描かず，戻ると続きから描く", () => {
+  const { swell, container, context, notifyVisible } = createStage({
+    style: "meniscus",
+    source: "self",
+  });
+  runUntilIdle();
+  notifyVisible(false);
+  runUntilIdle();
+  const drawn = context.fillCount + context.fillRectCount;
+  container.scrollTop = 120;
+  container.dispatchEvent(new Event("scroll"));
+  runUntilIdle();
+  assert.equal(context.fillCount + context.fillRectCount, drawn);
+  notifyVisible(true);
+  assert.ok(context.fillCount + context.fillRectCount > drawn);
+  assert.ok(Math.abs(swell.progress - 0.2) < 0.001, `${swell.progress}`);
+});
+
+test("自分自身がスクロールする端の膨らみは，描く間だけ見えている範囲に合わせる", () => {
+  const { swell, container, canvasStyle } = createStage({ style: "overscroll" });
+  container.scrollTop = 600;
+  swell.pull(-40);
+  assert.equal(canvasStyle["transform"], "translate(0px, 600px)");
+  // 端を越えて引かれた分まで動かすと，スクロールできる長さが伸びてしまう．
+  container.scrollTop = 640;
+  swell.pull(-60);
+  assert.equal(canvasStyle["transform"], "translate(0px, 600px)");
+  swell.release();
+  runUntilIdle();
+  assert.equal(canvasStyle["transform"], "");
+});

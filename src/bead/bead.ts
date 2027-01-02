@@ -2,7 +2,7 @@
 // 先行位置と追従位置の 2 つのばねと表面張力振動のばねを組み合わせ，格子を使わず解析パスで描画する．
 
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
-import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
+import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
 
@@ -397,13 +397,7 @@ export class Bead {
   }
 
   #notify(): void {
-    if (this.#listeners.size === 0) {
-      return;
-    }
-    const current = this.value;
-    for (const listener of [...this.#listeners]) {
-      listener(current);
-    }
+    notifyListeners(this.#listeners, this.value);
   }
 
   readonly #advance: FrameTask = (deltaSeconds) => {

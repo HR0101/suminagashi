@@ -351,3 +351,80 @@ test("Splash: クリック飛沫と attract/absorb が実ブラウザで動作�
   splash.dispose();
   expect(document.querySelectorAll("canvas").length === 0, "dispose 後に Canvas が残っています");
 });
+
+test("Plume: 別のパネルへ移ると途中の位置を通り，閉じると同時に外しても元の場所で縮む", async () => {
+  const host = createBox("position:relative;width:800px;height:200px");
+  const first = createBox("position:absolute;left:20px;top:40px;width:100px;height:60px", host);
+  const second = createBox("position:absolute;left:600px;top:40px;width:100px;height:60px", host);
+  const plume = createPlume(host, { panel: first, anchor: "bottom", fill: "#14181c" });
+  await waitFrames(3);
+  plume.open();
+  await waitUntilIdle();
+
+  plume.setPanel(second);
+  const edges: number[] = [];
+  for (let frame = 0; frame < 40; frame++) {
+    await waitFrames(1);
+    edges.push(findInk("row", 70)[0]?.start ?? Number.NaN);
+  }
+  const passing = edges.filter((edge) => edge > 60 && edge < 560).length;
+  expect(passing >= 5, `途中を通らずに飛んでいます: ${edges.slice(0, 8).join()}`);
+  await waitUntilIdle();
+
+  plume.close();
+  second.remove();
+  for (let frame = 0; frame < 12; frame++) {
+    await waitFrames(1);
+    const [ink] = findInk("row", 70);
+    expect(!ink || ink.start > 560, `外したパネルの液体が飛んでいます: ${ink?.start}`);
+  }
+  plume.dispose();
+});
+
+test("Bridge: 外した要素への液橋はその場で縮み，immediate の液橋はすぐに描き終わる", async () => {
+  const host = createBox("position:relative;width:800px;height:300px");
+  const makeBox = (left: number): HTMLElement =>
+    createBox(`position:absolute;left:${left}px;top:200px;width:50px;height:50px`, host);
+  const from = makeBox(400);
+  const removed = makeBox(700);
+  const bridge = createBridge(host, {
+    fill: "#14181c",
+    edges: [{ id: "first", from, to: removed }],
+  });
+  await waitUntilIdle();
+  removed.remove();
+  bridge.setEdges([]);
+  for (let frame = 0; frame < 10; frame++) {
+    await waitFrames(1);
+    const ranges = findInk("row", 225);
+    expect(ranges.every(({ start }) => start >= 440), `液橋が飛んでいます: ${ranges[0]?.start}`);
+    expect(findInk("column", 200).length === 0, "要素のない場所に液橋が描かれています");
+  }
+  await waitUntilIdle();
+
+  bridge.setEdges([{ id: "second", from, to: makeBox(700), immediate: true }]);
+  await waitFrames(2);
+  const ranges = findInk("row", 225);
+  expect((ranges.at(-1)?.end ?? 0) >= 695, `すぐに描き終わっていません: ${ranges.at(-1)?.end}`);
+  bridge.dispose();
+});
+
+test("Swell: 自分自身がスクロールする要素の下端でも，膨らみが見える位置に描かれる", async () => {
+  const host = createBox("width:300px;height:200px;overflow:auto");
+  createBox("height:900px", host);
+  const swell = createSwell(host, { style: "overscroll", fill: "#14181c" });
+  await waitFrames(3);
+  const contentHeight = host.scrollHeight;
+  host.scrollTop = contentHeight;
+  await waitUntilIdle();
+  swell.pull(-60);
+  await waitFrames(2);
+  const canvasTop = getCanvas().getBoundingClientRect().top;
+  const hostTop = host.getBoundingClientRect().top;
+  expect(Math.abs(canvasTop - hostTop) <= 1, `Canvasが枠の外にあります: ${canvasTop - hostTop}`);
+  expect(findInk("column", 150).length > 0, "下端に膨らみが描かれていません");
+  expect(host.scrollHeight === contentHeight, "スクロールできる長さが変わっています");
+  swell.release();
+  await waitUntilIdle();
+  swell.dispose();
+});

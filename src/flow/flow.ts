@@ -137,6 +137,10 @@ function stepDroplet(droplet: DropletState, deltaSeconds: number): boolean {
   return isMoving;
 }
 
+function isDropletMoving({ centerX, centerY, halfWidth, halfHeight, radius, blend }: DropletState): boolean {
+  return ![centerX, centerY, halfWidth, halfHeight, radius, blend].every((value) => value.isAtRest());
+}
+
 function jumpDroplet(droplet: DropletState, rect: MeasuredRect, blend: number): void {
   droplet.centerX.jumpTo(rect.centerX);
   droplet.centerY.jumpTo(rect.centerY);
@@ -197,7 +201,7 @@ export class Flow {
     this.#surface.addShape(this.#lead.shape, []);
     this.#surface.addShape(this.#trail.shape, [this.#lead.shape]);
     this.configure(options);
-    this.#backdrop = placeBackdrop(container, canvas, () => this.refresh());
+    this.#backdrop = placeBackdrop(container, canvas, () => this.#handleResize());
     this.#stopReducedMotionWatch = onReducedMotionChange(() => this.#wake());
     this.refresh();
   }
@@ -232,6 +236,9 @@ export class Flow {
       return;
     }
     const rect = this.#measureElement(element);
+    if (!rect) {
+      return;
+    }
     const isInitialReveal = !previous && this.#lead.blend.current <= 0 && this.#trail.blend.current <= 0;
     if (shouldJump || isInitialReveal) {
       jumpDroplet(this.#lead, rect, 1);
@@ -253,6 +260,8 @@ export class Flow {
     if (this.#isDisposed) {
       return;
     }
+    const { radius: previousRadius } = this.#options;
+    const previousPadding = this.#padding;
     this.#options = { ...this.#options, ...options };
     this.#padding = nonNegativeOr(this.#options.padding, DEFAULT_PADDING);
     this.#viscosity = clampUnit(this.#options.viscosity ?? DEFAULT_VISCOSITY, DEFAULT_VISCOSITY);
@@ -272,6 +281,10 @@ export class Flow {
       renderPath: this.#options.renderPath,
       respectReducedMotion: this.#respectsReducedMotion,
     });
+    const hasNewOutline = this.#padding !== previousPadding || this.#options.radius !== previousRadius;
+    if (hasNewOutline && this.#activeElement) {
+      this.select(this.#activeElement);
+    }
     this.#draw(0);
   }
 
@@ -280,10 +293,9 @@ export class Flow {
     if (this.#isDisposed) {
       return;
     }
-    this.#width = this.#container.clientWidth;
-    this.#height = this.#container.clientHeight;
-    if (this.#activeElement) {
-      const rect = this.#measureElement(this.#activeElement);
+    this.#readSize();
+    const rect = this.#activeElement && this.#measureElement(this.#activeElement);
+    if (rect) {
       jumpDroplet(this.#lead, rect, 1);
       jumpDroplet(this.#trail, rect, 1);
     }
@@ -307,11 +319,42 @@ export class Flow {
     this.#observedElement = null;
   }
 
+  /**
+   * 大きさの通知を受け取る．要素の監視を始めた直後にも必ず1回届くため，
+   * 流れている途中なら，その動きを止めずに向かう先だけを直す．
+   */
+  #handleResize(): void {
+    if (this.#isDisposed) {
+      return;
+    }
+    const isFlowing = isDropletMoving(this.#lead) || isDropletMoving(this.#trail);
+    if (!isFlowing || this.#isReduced()) {
+      this.refresh();
+      return;
+    }
+    this.#readSize();
+    const rect = this.#activeElement && this.#measureElement(this.#activeElement);
+    if (rect) {
+      targetDroplet(this.#lead, rect, 1);
+      targetDroplet(this.#trail, rect, 1);
+    }
+    this.#draw(0);
+    this.#wake();
+  }
+
+  #readSize(): void {
+    this.#width = this.#container.clientWidth;
+    this.#height = this.#container.clientHeight;
+  }
+
   #isReduced(): boolean {
     return this.#respectsReducedMotion && prefersReducedMotion();
   }
 
   #observeElement(element: HTMLElement | null): void {
+    if (element === this.#observedElement) {
+      return;
+    }
     if (this.#observedElement) {
       this.#backdrop.observer.unobserve(this.#observedElement);
     }
@@ -321,7 +364,11 @@ export class Flow {
     }
   }
 
-  #measureElement(element: HTMLElement): MeasuredRect {
+  /** 選択要素の位置を測る．文書から外れた要素は測れないため，液体は最後の位置に残す． */
+  #measureElement(element: HTMLElement): MeasuredRect | undefined {
+    if (element.isConnected === false) {
+      return undefined;
+    }
     const containerRect = this.#container.getBoundingClientRect();
     const elementRect = element.getBoundingClientRect();
     const originX = containerRect.left + this.#container.clientLeft - this.#container.scrollLeft;

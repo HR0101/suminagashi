@@ -1,7 +1,7 @@
 // 要素の外周（縁）に沿って，フォーカスリングやホバー発光を 1D 周期液体ボーダーとして描く．
 // 角丸矩形の弧長パラメータ s ∈ [0, 1) で位置と内向き法線を求め，背面 Canvas の内周に沿って描画する．
 
-import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { placeBackdrop, toLocalPoint, type Backdrop } from "../core/backdrop.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue, type SpringValueOptions } from "../core/springValue.js";
@@ -470,9 +470,7 @@ export class Brim {
     if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) {
       return;
     }
-    const rect = this.#el.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
+    const { x, y } = toLocalPoint(this.#el, clientX, clientY);
     if (type === "pointerdown") {
       this.#ptrS = this.#project(x, y);
       return;

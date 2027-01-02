@@ -31,4 +31,15 @@
 - `Motion` で `onUpdate` 例外時の固着，破棄後の操作，`opacity` 空文字/`NaN`，同値 `set()` での不要通知，`stop()` 遅延，`willChange` 最適化を修正
 - `DragController` で破棄時の誤発火，`pointercancel` 時の不要スナップ，`setPointerCapture` 例外リーク，`suppressNextClick` の他要素干渉とタイマーリーク，`overdrag`/`glide` の `NaN` を修正
 - `frameLoop` で `reportError` 不在環境・SSR 環境・`visibilitychange` 復帰に対応
+- `Flow` の選択変更と `Plume` の `setPanel` で，監視開始の通知によって途中の動きが省かれ，一瞬で移っていた不具合を修正
+- `Flow`・`Plume`・`Bridge` で，文書から外した要素の液体が別の場所へ飛ぶ不具合を修正
+- `Flow.configure()` の余白・角丸，`Ripple` の満ちたあとの色・大きさ，`Bridge` の辺ごとの `immediate` が反映されない不具合を修正
+- `Swell` の `overscroll` が下端で枠の外に描かれる不具合と，画面外でも描き続ける無駄を修正
+- `Fluid` で `scaleX`/`scaleY` が液体に反映されない不具合，描き始める前や付け直し後に `bond`/`unbond` が失われる不具合，`respectReducedMotion: false` が効かない不具合を修正
+- 動きを減らす設定でも `onMerge`/`onTear` を知らせ，`renderPath` で図形の外へはみ出した影や線の消し残しを修正
+- `Motion` の `onUpdate` の中で `stop()` を呼ぶと `settled()` が解決しない不具合と，`set()` 直後の `stop()` で液体が置いていかれる不具合を修正
+- `enableDrag` の `handle`/`ignore` が要素の外側の祖先にも一致する不具合と，離したことが後から分かった場合に吸着先へ収まらない不具合を修正
+- `Ripple`・`Brim`・`Splash`・`Wake` で，枠線やスクロールがある要素の押した位置がずれる不具合を修正
+- `onUpdate` などの登録先が例外を投げると，各パターンの動きが途中で止まる不具合を修正
+- 図形が多いときの融合の負荷を改善（24個で，95%のフレームのJS処理が約2.8msから約2.2ms）
 - `SpringValue` の非有限値検証と `springSolver` の臨界減衰付近・巨大 `zeta` での数値安定性を改善

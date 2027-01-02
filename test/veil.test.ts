@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { createVeil, type Veil, type VeilEdge, type VeilOptions } from "../src/veil/index.js";
-import { countPendingFrames, reducedMotion, runUntilIdle } from "./fakeBrowser.js";
+import {
+  countPendingFrames,
+  reducedMotion,
+  reportedErrors,
+  runUntilIdle,
+} from "./fakeBrowser.js";
 
 class MockContext {
   fillStyle: string | CanvasGradient | CanvasPattern = "";
@@ -129,4 +134,30 @@ test("非有限値拒否・prefersReducedMotion・dispose 後の無害化", () =
   assert.equal(container.style.isolation, "");
   veil.open();
   assert.equal(veil.progress, 0.8);
+});
+
+test("動きを減らす設定で同じ値を渡し続けても，知らせるのは1回だけ", () => {
+  const { veil } = createStage();
+  reducedMotion.matches = true;
+  const values: number[] = [];
+  veil.onUpdate((progress) => values.push(progress));
+  veil.to(0.5);
+  veil.to(0.5);
+  veil.to(0.5);
+  assert.deepEqual(values, [0.5]);
+});
+
+test("登録先が例外を投げても，膜は最後まで動き，ほかの登録先にも届く", () => {
+  const { veil } = createStage();
+  const errorCount = reportedErrors.length;
+  veil.onUpdate(() => {
+    throw new Error("登録先の例外");
+  });
+  const values: number[] = [];
+  veil.onUpdate((progress) => values.push(progress));
+  veil.open();
+  runUntilIdle();
+  assert.equal(veil.progress, 1);
+  assert.equal(values.at(-1), 1);
+  assert.ok(reportedErrors.length > errorCount);
 });

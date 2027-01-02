@@ -2,7 +2,7 @@
 // 両端オーバースクロール液面を背面 Canvas に描く．静止時は共有描画ループを完全に停止する．
 
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
-import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
+import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
 
@@ -191,6 +191,11 @@ function readPixelRatio(): number {
       ? devicePixelRatio
       : 1;
   return Math.min(Math.max(ratio, 1), MAX_PIXEL_RATIO);
+}
+
+/** スクロール量を 0〜max に収める．端を越えて引かれている間も，中身の長さを変えないため． */
+function clampOffset(offset: number, max: number): number {
+  return Number.isFinite(offset) ? Math.min(Math.max(offset, 0), Math.max(max, 0)) : 0;
 }
 
 function resolveSourceTarget(
@@ -544,6 +549,7 @@ export class Swell {
   #respectsReducedMotion = true;
 
   #isPulling = false;
+  #pinnedTransform = "";
   #isVisible = true;
   #isDisposed = false;
   #lastEdgeSign: 1 | -1 = 1;
@@ -611,6 +617,8 @@ export class Swell {
     if (typeof IntersectionObserver === "function") {
       this.#visibility = new IntersectionObserver((entries) => {
         this.#isVisible = entries.at(-1)?.isIntersecting ?? true;
+        // 見えていない間は描いていないため，戻ってきたらすぐに今の状態を描く．
+        this.#draw(0);
         this.#wake();
       });
       this.#visibility.observe(container);
@@ -643,7 +651,10 @@ export class Swell {
     }
     const clamped = clampUnit(progress, "progress");
     if (this.#isReduced()) {
-      this.set(clamped);
+      // 同じ値を渡されるたびに描き直したり，引いている途中の状態を消したりしない．
+      if (this.#level.current !== clamped || this.#level.target !== clamped) {
+        this.set(clamped);
+      }
       return;
     }
     const delta = clamped - this.#level.target;
@@ -930,6 +941,13 @@ export class Swell {
 
     const scaled = deltaPx * this.#sensitivity;
     this.#phase.target += scaled * PHASE_PER_PX;
+    if (!this.#isVisible) {
+      // 見えていない間は波を立てず，戻ったときに続きから描けるよう位置だけを進める．
+      this.#level.jumpTo(this.#level.target);
+      this.#phase.jumpTo(this.#phase.target);
+      this.#notify();
+      return;
+    }
 
     const energy = Math.min(Math.abs(scaled) * ACTIVITY_PER_PX, 1);
     if (energy > 0) {
@@ -960,6 +978,27 @@ export class Swell {
 
   #hasActiveWave(): boolean {
     return this.#waves.some((wave) => !wave.isAtRest());
+  }
+
+  /**
+   * 自分自身がスクロールする要素では，Canvasも中身と一緒に流れるため，見えている範囲へ戻す．
+   * 何も描いていない間はずらさず，Canvasがスクロールできる長さを伸ばすのを防ぐ．
+   */
+  #pinCanvas(): void {
+    const scrollsWithContent = this.#style === "overscroll" && this.#source === this.#container;
+    const isShown = this.#isPulling || !this.#overscroll.isAtRest() || this.#hasActiveWave();
+    let transform = "";
+    if (scrollsWithContent && isShown) {
+      const { scrollLeft, scrollTop, scrollWidth, scrollHeight, clientWidth, clientHeight } =
+        this.#container;
+      const x = clampOffset(scrollLeft, scrollWidth - clientWidth);
+      const y = clampOffset(scrollTop, scrollHeight - clientHeight);
+      transform = `translate(${x}px, ${y}px)`;
+    }
+    if (transform !== this.#pinnedTransform) {
+      this.#pinnedTransform = transform;
+      this.#canvas.style.transform = transform;
+    }
   }
 
   #setRubberBandOverscroll(sign: -1 | 1, excessPx: number): void {
@@ -1206,9 +1245,7 @@ export class Swell {
         this.#level.velocity * this.#across +
         this.#overscroll.velocity,
     };
-    for (const listener of [...this.#listeners]) {
-      listener(state);
-    }
+    notifyListeners(this.#listeners, state);
   }
 
   readonly #advance: FrameTask = (deltaSeconds) => {
@@ -1248,9 +1285,10 @@ export class Swell {
   };
 
   readonly #draw: FrameTask = () => {
-    if (this.#isDisposed || this.#width <= 0 || this.#height <= 0) {
+    if (this.#isDisposed || !this.#isVisible || this.#width <= 0 || this.#height <= 0) {
       return false;
     }
+    this.#pinCanvas();
     const ratio = readPixelRatio();
     if (ratio !== this.#pixelRatio) {
       this.#fit(true);

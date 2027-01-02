@@ -91,7 +91,7 @@ enableDrag(animate(element), {
 | `glide` | 離したあとに滑る長さです（既定は0.25秒，0で滑りません） |
 | `snapTo` | 離したあとに収まる位置です．候補の一覧か，位置を返す関数を指定します |
 | `releaseSpring` | 収まる位置や端へ戻るときのばね設定です |
-| `handle`，`ignore` | ドラッグを開始できる要素／セレクタと，開始しないセレクタです（Shadow DOM 対応） |
+| `handle`，`ignore` | ドラッグを開始できる要素／セレクタと，開始しないセレクタです．動かす要素自身と，その内側だけを調べます（Shadow DOM 対応） |
 | `onStart`，`onMove`，`onEnd`，`onCancel` | ドラッグ開始・移動中・終了・打ち切り（`pointercancel` 等）のコールバックです |
 
 戻り値の `Drag` は `isDragging`・`configure(options)`・`cancel()`・`setEnabled(enabled)`・`dispose()` を持ちます．同一 `Motion` への二重登録は自動で置き換えられ，`motion.dispose()` に連動して解除されます．

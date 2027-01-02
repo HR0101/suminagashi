@@ -1,6 +1,6 @@
 // ポインタの連続移動に追従して，墨跡リボンまたは引き寄せられる液滴スポットを要素の背面に描く．
 
-import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { placeBackdrop, toLocalPoint, type Backdrop } from "../core/backdrop.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -389,13 +389,8 @@ export class Wake {
     if (!Number.isFinite(pointer.clientX) || !Number.isFinite(pointer.clientY)) {
       return;
     }
-    const rect = this.#container.getBoundingClientRect();
-    if (!Number.isFinite(rect.left) || !Number.isFinite(rect.top)) {
-      return;
-    }
-    const offsetLeft = Number.isFinite(this.#container.clientLeft) ? this.#container.clientLeft : 0;
-    const offsetTop = Number.isFinite(this.#container.clientTop) ? this.#container.clientTop : 0;
-    this.move(pointer.clientX - rect.left - offsetLeft, pointer.clientY - rect.top - offsetTop);
+    const { x, y } = toLocalPoint(this.#container, pointer.clientX, pointer.clientY);
+    this.move(x, y);
   };
 
   readonly #handlePointerLeave = (): void => {

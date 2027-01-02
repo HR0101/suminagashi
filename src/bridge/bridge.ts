@@ -146,6 +146,8 @@ interface TubeState {
   readonly midY: SpringValue;
   gx: number;
   gy: number;
+  /** 最後に測れた形．要素が文書から外れたあとは，これを使って引っ込める． */
+  lastCurve: CurveGeometry | undefined;
 }
 
 interface BridgeEdge extends TubeState {
@@ -387,6 +389,42 @@ function buildElementCurve(
   );
 }
 
+/** 両端の要素から液橋の形を求める．片方でも文書から外れていれば，最後に測れた形を返す． */
+function measureEdgeCurve(
+  edge: BridgeEdge,
+  originX: number,
+  originY: number,
+  style: DrawStyleState,
+): CurveGeometry {
+  const isDetached = edge.from.isConnected === false || edge.to.isConnected === false;
+  if (!isDetached || !edge.lastCurve) {
+    edge.lastCurve = buildElementCurve(
+      edge.from,
+      edge.to,
+      originX,
+      originY,
+      edge.fromPort ?? style.port,
+      edge.toPort ?? style.port,
+      clampUnitOr(edge.curvature, style.curvature),
+      clampUnitOr(edge.sag, style.sag),
+    );
+  }
+  return edge.lastCurve;
+}
+
+/** 始点の要素と終端の座標から仮ワイヤの形を求める．始点が外れていれば，最後に測れた形を返す． */
+function measurePreviewCurve(
+  preview: PreviewState,
+  originX: number,
+  originY: number,
+  style: DrawStyleState,
+): CurveGeometry {
+  if (preview.from.isConnected !== false || !preview.lastCurve) {
+    preview.lastCurve = buildPreviewCurve(preview, originX, originY, style);
+  }
+  return preview.lastCurve;
+}
+
 function buildPreviewCurve(
   preview: PreviewState,
   originX: number,
@@ -613,16 +651,7 @@ function drawBridgeEdge(
   if (reach <= HIDE_EPSILON) {
     return;
   }
-  const geometry = buildElementCurve(
-    edge.from,
-    edge.to,
-    originX,
-    originY,
-    edge.fromPort ?? style.port,
-    edge.toPort ?? style.port,
-    clampUnitOr(edge.curvature, style.curvature),
-    clampUnitOr(edge.sag, style.sag),
-  );
+  const geometry = measureEdgeCurve(edge, originX, originY, style);
   const lineWidth = positiveOr(edge.lineWidth, style.lineWidth);
   if (style.trackFill !== undefined) {
     drawTubeEnvelope(
@@ -920,6 +949,7 @@ export class Bridge {
     const nextEdges: BridgeEdge[] = [];
 
     for (const spec of edges) {
+      const isSpecImmediate = immediate || Boolean(spec.immediate);
       const targetProgress = clampUnitOr(spec.progress, 1);
       const match = spec.id !== undefined
         ? previous.find((candidate) => !reused.has(candidate) && candidate.id === spec.id)
@@ -929,11 +959,19 @@ export class Bridge {
           );
       if (match) {
         reused.add(match);
-        this.#updateEdge(match, spec, targetProgress, immediate);
+        this.#updateEdge(match, spec, targetProgress, isSpecImmediate);
         nextEdges.push(match);
       } else {
         const id = spec.id ?? `bridge-edge-${++this.#nextEdgeId}`;
-        nextEdges.push(this.#createEdge(id, spec.from, spec.to, { ...spec, immediate }, targetProgress));
+        nextEdges.push(
+          this.#createEdge(
+            id,
+            spec.from,
+            spec.to,
+            { ...spec, immediate: isSpecImmediate },
+            targetProgress,
+          ),
+        );
       }
     }
     this.#retireUnmatched(previous, reused, immediate);
@@ -1044,7 +1082,7 @@ export class Bridge {
       this.#preview.sag = options.sag;
       this.#preview.exiting = false;
       this.#preview.reach.target = 1;
-      const geometry = buildPreviewCurve(this.#preview, ox, oy, style);
+      const geometry = measurePreviewCurve(this.#preview, ox, oy, style);
       if (isReduced) {
         this.#preview.reach.jumpTo(1);
       }
@@ -1065,9 +1103,10 @@ export class Bridge {
         midY: new SpringValue(0, midSpring),
         gx: 0,
         gy: 0,
+        lastCurve: undefined,
         exiting: false,
       };
-      const geometry = buildPreviewCurve(preview, ox, oy, style);
+      const geometry = measurePreviewCurve(preview, ox, oy, style);
       updateTubeTarget(preview, geometry, true);
       this.#preview = preview;
     }
@@ -1153,12 +1192,12 @@ export class Bridge {
 
     for (const group of [this.#stepEdges, this.#edges, this.#exitingEdges]) {
       for (const edge of group) {
-        const geometry = this.#measureEdge(edge, ox, oy);
+        const geometry = measureEdgeCurve(edge, ox, oy, style);
         needsWake = updateTubeTarget(edge, geometry, shouldJump) || needsWake;
       }
     }
     if (this.#preview) {
-      const geometry = buildPreviewCurve(this.#preview, ox, oy, style);
+      const geometry = measurePreviewCurve(this.#preview, ox, oy, style);
       needsWake = updateTubeTarget(this.#preview, geometry, shouldJump) || needsWake;
     }
     if (width > 0 && height > 0) {
@@ -1344,19 +1383,6 @@ export class Bridge {
     }
   }
 
-  #measureEdge(edge: BridgeEdge, ox: number, oy: number): CurveGeometry {
-    return buildElementCurve(
-      edge.from,
-      edge.to,
-      ox,
-      oy,
-      edge.fromPort ?? this.#port,
-      edge.toPort ?? this.#port,
-      clampUnitOr(edge.curvature, this.#curvature),
-      clampUnitOr(edge.sag, this.#sag),
-    );
-  }
-
   #createEdge(
     id: string,
     from: HTMLElement,
@@ -1400,6 +1426,7 @@ export class Bridge {
       pulses: [],
       gx: geometry.gx,
       gy: geometry.gy,
+      lastCurve: geometry,
     };
   }
 
@@ -1425,7 +1452,7 @@ export class Bridge {
     edge.curvature = spec.curvature;
     edge.sag = spec.sag;
     const [ox, oy] = measureContainerOrigin(this.#container);
-    const geometry = this.#measureEdge(edge, ox, oy);
+    const geometry = measureEdgeCurve(edge, ox, oy, this.#readStyle());
     updateTubeTarget(edge, geometry, immediate);
     if (immediate) {
       edge.reach.jumpTo(1);
@@ -1509,7 +1536,7 @@ export class Bridge {
     if (this.#preview) {
       const reach = clamp01(this.#preview.reach.current);
       if (reach > HIDE_EPSILON) {
-        const geometry = buildPreviewCurve(this.#preview, ox, oy, style);
+        const geometry = measurePreviewCurve(this.#preview, ox, oy, style);
         const lineWidth = positiveOr(this.#preview.lineWidth, style.lineWidth);
         drawTubeEnvelope(
           this.#context,

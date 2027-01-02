@@ -2,7 +2,7 @@
 // pull-to-refresh，スワイプドロワー，シート端のオーバースクロール，画面遷移カーテン等に使う．
 
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
-import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
+import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
 
@@ -148,7 +148,10 @@ export class Veil {
       return;
     }
     if (this.#isReduced()) {
-      this.set(clamped);
+      // 同じ値を渡されるたびに描き直したり，引いている途中の状態を消したりしない．
+      if (this.#progress.current !== clamped || this.#progress.target !== clamped) {
+        this.set(clamped);
+      }
       return;
     }
     const delta = clamped - this.#progress.target;
@@ -345,13 +348,7 @@ export class Veil {
   }
 
   #notify(): void {
-    if (this.#listeners.size === 0) {
-      return;
-    }
-    const value = this.progress;
-    for (const listener of [...this.#listeners]) {
-      listener(value);
-    }
+    notifyListeners(this.#listeners, this.progress);
   }
 
   readonly #advance: FrameTask = (deltaSeconds) => {

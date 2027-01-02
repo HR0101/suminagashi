@@ -2,7 +2,7 @@
 // 吹き出し首と湧き出し分離（callout / bud）を単一閉パスで描く液体オーバーレイ．
 
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
-import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
+import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
 
@@ -175,6 +175,10 @@ function isElement(value: unknown): value is HTMLElement {
     value !== null &&
     typeof (value as { getBoundingClientRect?: unknown }).getBoundingClientRect === "function"
   );
+}
+
+function isDetachedElement(value: unknown): boolean {
+  return isElement(value) && value.isConnected === false;
 }
 
 function readCornerRadius(element: HTMLElement, width: number, height: number): number | undefined {
@@ -667,7 +671,7 @@ export class Plume {
     );
 
     this.configure(options);
-    this.#backdrop = placeBackdrop(container, canvas, () => this.refresh());
+    this.#backdrop = placeBackdrop(container, canvas, () => this.#handleResize());
     canvas.style.borderRadius = "inherit";
     this.#syncObservers();
     if (typeof IntersectionObserver === "function") {
@@ -928,6 +932,26 @@ export class Plume {
     this.#observedAnchor = null;
   }
 
+  /**
+   * 大きさの通知を受け取る．パネルやアンカーの監視を始めた直後にも必ず1回届くため，
+   * 移っている途中なら，その動きを止めずに向かう先だけを直す．
+   */
+  #handleResize(): void {
+    if (this.#isDisposed) {
+      return;
+    }
+    const isShifting =
+      this.#progress.current > HIDE_EPSILON && this.#geom.some((value) => !value.isAtRest());
+    if (!isShifting || this.#isReduced()) {
+      this.refresh();
+      return;
+    }
+    this.#fitCanvas();
+    this.#applyMeasured(false);
+    this.#draw(0);
+    this.#wake();
+  }
+
   #isReduced(): boolean {
     return this.#respectReduced && prefersReducedMotion();
   }
@@ -1010,6 +1034,10 @@ export class Plume {
   }
 
   #applyMeasured(jump: boolean): void {
+    // 閉じると同時にパネルが文書から外される場合は，最後に測った形のまま引っ込める．
+    if (isDetachedElement(this.#panelSource) || isDetachedElement(this.#anchorSource)) {
+      return;
+    }
     const cw = nonNegativeOr(this.#container.clientWidth, 0);
     const ch = nonNegativeOr(this.#container.clientHeight, 0);
     const rect =
@@ -1123,13 +1151,7 @@ export class Plume {
   }
 
   #notify(): void {
-    if (this.#listeners.size === 0) {
-      return;
-    }
-    const value = this.progress;
-    for (const listener of [...this.#listeners]) {
-      listener(value);
-    }
+    notifyListeners(this.#listeners, this.progress);
   }
 
   readonly #advance: FrameTask = (deltaSeconds) => {

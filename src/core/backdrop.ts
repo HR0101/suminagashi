@@ -1,4 +1,4 @@
-// 要素の背面にCanvasを1枚置く．融合と境界線のどちらからも使う．
+// 要素の背面にCanvasを1枚置く．すべてのパターンから使う．
 
 export interface Backdrop {
   /** 大きさの変化を見張る．container のほかに監視したい要素があれば，これに加える． */
@@ -38,6 +38,22 @@ export function placeBackdrop(
       canvas.remove();
       releaseStyle(container);
     },
+  };
+}
+
+/**
+ * 画面上の位置を，背面のCanvasの左上からの位置（px）に直す．
+ * Canvasは枠線の内側から始まり，中身と一緒にスクロールする．
+ */
+export function toLocalPoint(
+  container: HTMLElement,
+  clientX: number,
+  clientY: number,
+): { x: number; y: number } {
+  const { left, top } = container.getBoundingClientRect();
+  return {
+    x: clientX - left - (container.clientLeft ?? 0) + (container.scrollLeft ?? 0),
+    y: clientY - top - (container.clientTop ?? 0) + (container.scrollTop ?? 0),
   };
 }
 
