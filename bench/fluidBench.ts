@@ -1,6 +1,7 @@
-// 実ブラウザで融合の負荷を測るページ側の処理．scripts/bench.mjs から呼び出す．
+// 実ブラウザで融合，コア，境界線の負荷を測るページ側の処理．scripts/bench.mjs から呼び出す．
 import { animate, isLoopRunning, startTask, type Motion } from "../src/core/index.js";
 import { createFluid } from "../src/fluid/index.js";
+import { createTide } from "../src/tide/index.js";
 
 interface BenchResult {
   frameCount: number;
@@ -25,6 +26,10 @@ const CARD_SIZE = { width: 300, height: 172, radius: 30 };
 const BALL_SIZE = 72;
 const CARD_EVERY = 4;
 const GOO_BLUR_DEVIATION = 10;
+const TIDE_COLORS = ["#c73e2b", "#1f4b73"];
+const TIDE_START_VOTES = 1200;
+const TIDE_MAX_ADDED_VOTES = 70;
+const TIDE_GAP = 20;
 const MILLISECONDS_PER_SECOND = 1000;
 
 function createStage(): HTMLElement {
@@ -185,6 +190,41 @@ async function runMotion(elementCount: number, durationSeconds: number): Promise
   return result;
 }
 
+/** 境界線の方式．2択の投票を縦に並べ，揺らし続けながら，短い間隔で票を入れる． */
+async function runTide(tideCount: number, durationSeconds: number): Promise<BenchResult> {
+  const stage = createStage();
+  const height = (STAGE_HEIGHT - TIDE_GAP * (tideCount - 1)) / tideCount;
+  const duels = Array.from({ length: tideCount }, (_, index) => {
+    const element = document.createElement("div");
+    element.style.cssText =
+      `position:absolute;left:0;top:${index * (height + TIDE_GAP)}px;` +
+      `width:${STAGE_WIDTH}px;height:${height}px`;
+    stage.append(element);
+    const votes = [TIDE_START_VOTES, TIDE_START_VOTES];
+    return { votes, tide: createTide(element, { colors: TIDE_COLORS, values: votes, sway: 1 }) };
+  });
+  let updateCount = 0;
+  const stopCounting = duels[0]!.tide.onUpdate(() => updateCount++);
+  const result = await runFrames(durationSeconds, (_, frame) => {
+    if (frame % RETARGET_FRAMES === 0) {
+      for (const { votes, tide } of duels) {
+        const side = Math.random() < 0.5 ? 0 : 1;
+        votes[side]! += Math.ceil(Math.random() * TIDE_MAX_ADDED_VOTES);
+        tide.to(votes);
+        tide.push(side);
+      }
+    }
+  });
+  stopCounting();
+  for (const { tide } of duels) {
+    tide.dispose();
+  }
+  if (updateCount < result.frameCount) {
+    throw new Error("計測の途中で境界線が静止しました");
+  }
+  return result;
+}
+
 /** 止まったあとに，描画ループの予約が残っていないかを数える． */
 async function countIdleFrames(durationSeconds: number): Promise<number> {
   const original = window.requestAnimationFrame;
@@ -204,7 +244,7 @@ function getGpuName(): string {
   return gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "不明";
 }
 
-const METHODS = { runFluid, runSvgFilter, runMotion };
+const METHODS = { runFluid, runSvgFilter, runMotion, runTide };
 
 /** 隠れたタブでは描画が止まるため，表示されるまで待つ． */
 function waitUntilVisible(): Promise<void> {
@@ -285,5 +325,5 @@ async function runRemotely(): Promise<void> {
 }
 
 Object.assign(window, {
-  bench: { runFluid, runSvgFilter, runMotion, countIdleFrames, getGpuName, runRemotely },
+  bench: { ...METHODS, countIdleFrames, getGpuName, runRemotely },
 });

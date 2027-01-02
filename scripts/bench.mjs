@@ -1,4 +1,4 @@
-// 手元のChromeで融合とコアの負荷を測る．終了まで15秒ほどかかる．
+// 手元のChromeで融合，コア，境界線の負荷を測る．終了まで20秒ほどかかる．
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 
@@ -10,7 +10,7 @@ const PIXEL_RATIO = 2;
 const TARGET_SCRIPT_MS = 2;
 const TARGET_SHAPE_COUNT = 8;
 const LATE_FRAME_RATIO = 1.5;
-const TARGET_LABELS = ["suminagashi 8個", "コア 500要素"];
+const TARGET_LABELS = ["suminagashi 8個", "コア 500要素", "境界線 3面"];
 
 const SCENARIOS = [
   { label: "suminagashi 8個", method: "runFluid", shapeCount: TARGET_SHAPE_COUNT },
@@ -18,6 +18,7 @@ const SCENARIOS = [
   { label: "suminagashi 24個", method: "runFluid", shapeCount: 24 },
   { label: "SVGフィルター 24個", method: "runSvgFilter", shapeCount: 24 },
   { label: "コア 500要素", method: "runMotion", shapeCount: 500 },
+  { label: "境界線 3面", method: "runTide", shapeCount: 3 },
 ];
 
 function pickPercentile(sortedValues, ratio) {
@@ -104,7 +105,7 @@ try {
   const isWithinTarget =
     targetRows.every((row) => row["JS95%(ms)"] <= TARGET_SCRIPT_MS) && idleFrames === 0;
   console.log(
-    `目標（${TARGET_LABELS.join("と")}で95%が${TARGET_SCRIPT_MS}ms以下，停止後0）: ` +
+    `目標（${TARGET_LABELS.join("，")}で95%が${TARGET_SCRIPT_MS}ms以下，停止後0）: ` +
       (isWithinTarget ? "達成" : "未達"),
   );
   process.exitCode = isWithinTarget ? 0 : 1;

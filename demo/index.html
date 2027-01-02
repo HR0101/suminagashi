@@ -156,23 +156,34 @@
         font-size: 12px;
         cursor: pointer;
       }
-      .tide-bar {
+      .tile-wide { grid-column: 1 / -1; }
+      .tide-duel {
         position: relative;
         overflow: hidden;
-        height: 54px;
+        height: 220px;
         border-radius: 14px;
         display: flex;
-      }
-      .tide-bar button {
-        flex: 1;
-        border: 0;
-        background: none;
+        justify-content: space-between;
+        align-items: center;
+        padding: 0 clamp(16px, 4vw, 40px);
         color: #fff;
-        font: inherit;
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
+        font-variant-numeric: tabular-nums;
       }
+      .tide-side { display: grid; gap: 4px; font-size: 14px; }
+      .tide-side-right { text-align: right; }
+      .tide-side strong {
+        font-size: clamp(30px, 6vw, 52px);
+        font-weight: 600;
+        line-height: 1.1;
+      }
+      .tile-controls label {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .tile-btn:focus-visible { outline: 3px solid #3d8bc4; outline-offset: 2px; }
       .tile-controls {
         display: flex;
         flex-wrap: wrap;
@@ -421,12 +432,26 @@
           <button id="veilClose" type="button">閉じる</button>
         </div>
       </div>
-      <div class="tile">
+      <div class="tile tile-wide">
         <h2>Tide（競り合う潮目）</h2>
-        <small>左右を押すと票が入り，面積を保ったまま波打ちます．</small>
-        <div class="tide-bar" id="tideBar">
-          <button id="tideLeft" type="button">赤 +1</button>
-          <button id="tideRight" type="button">青 +1</button>
+        <small>票が入るたびに境界線が波打ちます．波打っている間も，塗る面積は割合どおりです．</small>
+        <div class="tide-duel" id="tideDuel">
+          <div class="tide-side">
+            <span>朱組</span>
+            <strong id="tideShareLeft"></strong>
+            <span id="tideVotesLeft"></span>
+          </div>
+          <div class="tide-side tide-side-right">
+            <span>藍組</span>
+            <strong id="tideShareRight"></strong>
+            <span id="tideVotesRight"></span>
+          </div>
+        </div>
+        <div class="tile-controls">
+          <button class="tile-btn" id="tideVoteLeft" type="button">朱組に投票</button>
+          <button class="tile-btn" id="tideVoteRight" type="button">藍組に投票</button>
+          <button class="tile-btn" id="tideAuto" aria-pressed="false" type="button">自動で競り合う</button>
+          <label>常に揺らす強さ <input id="tideSway" type="range" min="0" max="1" step="0.05" value="0" /></label>
         </div>
       </div>
       <div class="tile">
