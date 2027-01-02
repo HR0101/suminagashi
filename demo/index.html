@@ -173,6 +173,191 @@
         font-weight: 600;
         cursor: pointer;
       }
+      .tile-controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+      .tile-btn {
+        border: 1px solid #c9d1d6;
+        border-radius: 10px;
+        background: #ffffff;
+        color: var(--ink);
+        padding: 5px 10px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .tile-btn[aria-pressed="true"] {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--on-ink);
+      }
+      .tile-surface {
+        position: relative;
+        height: 112px;
+        border-radius: 14px;
+        border: 1px solid #c9d1d6;
+        background: #f6f8f9;
+        display: grid;
+        place-items: center;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .bead-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .bead-toggle {
+        position: relative;
+        width: 72px;
+        height: 36px;
+        border: 0;
+        border-radius: 999px;
+        background: #e4e9ec;
+        color: var(--ink);
+        font: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .bead-track {
+        position: relative;
+        flex: 1;
+        height: 28px;
+        border-radius: 999px;
+        background: #e4e9ec;
+        touch-action: none;
+        cursor: ew-resize;
+      }
+      .bead-output {
+        min-width: 38px;
+        text-align: right;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink);
+      }
+      .brim-field {
+        position: relative;
+        border-radius: 12px;
+        background: #f6f8f9;
+        padding: 3px;
+      }
+      .brim-input {
+        width: 100%;
+        border: 1px solid #c9d1d6;
+        border-radius: 10px;
+        background: transparent;
+        padding: 9px 12px;
+        font: inherit;
+        font-size: 13px;
+        color: var(--ink);
+        outline: none;
+      }
+      .brim-btn {
+        position: relative;
+        border: 1px solid #c9d1d6;
+        border-radius: 12px;
+        background: #f6f8f9;
+        color: var(--ink);
+        padding: 8px 14px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .plume-stage {
+        position: relative;
+        height: 138px;
+        border-radius: 14px;
+        border: 1px solid #c9d1d6;
+        background: #f6f8f9;
+      }
+      .plume-panel {
+        position: absolute;
+        left: 16px;
+        right: 16px;
+        top: 14px;
+        height: 68px;
+        border-radius: 14px;
+        display: grid;
+        place-items: center;
+        color: var(--on-ink);
+        font-size: 13px;
+        opacity: 0;
+        transition: opacity 0.2s ease;
+        pointer-events: none;
+      }
+      .plume-panel.is-open { opacity: 1; }
+      .plume-anchor {
+        position: absolute;
+        left: calc(50% - 48px);
+        bottom: 12px;
+        width: 96px;
+        height: 32px;
+        border: 1px solid #c9d1d6;
+        border-radius: 999px;
+        background: #ffffff;
+        color: var(--ink);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .bridge-stage {
+        position: relative;
+        height: 88px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 20px;
+        border-radius: 14px;
+        border: 1px solid #c9d1d6;
+        background: #f6f8f9;
+      }
+      .bridge-step {
+        width: 36px;
+        height: 36px;
+        border: 2px solid #c9d1d6;
+        border-radius: 50%;
+        background: #ffffff;
+        color: var(--ink);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+      }
+      .bridge-step.is-reached {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--on-ink);
+      }
+      .swell-surface {
+        overflow: hidden;
+        touch-action: none;
+        cursor: ns-resize;
+      }
+      .splash-pad {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        cursor: pointer;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .splash-attract {
+        border: 1px solid #c9d1d6;
+        border-radius: 999px;
+        background: #ffffff;
+        color: var(--ink);
+        padding: 5px 12px;
+        font: inherit;
+        font-size: 12px;
+        touch-action: none;
+        cursor: grab;
+      }
+      .splash-attract:active { cursor: grabbing; }
     </style>
   </head>
   <body>
@@ -242,6 +427,102 @@
         <div class="tide-bar" id="tideBar">
           <button id="tideLeft" type="button">赤 +1</button>
           <button id="tideRight" type="button">青 +1</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Swirl（ローダー・オーブ・シマー）</h2>
+        <small>不確定回転から確定進捗へのシームレス移行や呼吸オーブを試せます．</small>
+        <div class="tile-surface" id="swirlBox"></div>
+        <div class="tile-controls">
+          <button class="tile-btn" data-swirl-style="ring" aria-pressed="true" type="button">ring</button>
+          <button class="tile-btn" data-swirl-style="orb" aria-pressed="false" type="button">orb</button>
+          <button class="tile-btn" data-swirl-style="shimmer" aria-pressed="false" type="button">shimmer</button>
+          <button class="tile-btn" id="swirlPulse" type="button">脈動</button>
+          <button class="tile-btn" id="swirlToggle" type="button">停止</button>
+        </div>
+        <div class="tile-controls">
+          <button class="tile-btn" id="swirlIndeterminate" aria-pressed="true" type="button">不確定</button>
+          <input id="swirlProgress" type="range" min="0" max="100" value="65" aria-label="Swirl 進捗" />
+          <output class="bead-output" id="swirlValue">回転</output>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Bead（水玉トグル・液面トラック）</h2>
+        <small>トグルのくびれ分離と，トラックのつまみ・メニスカスを試せます．</small>
+        <div class="bead-row">
+          <button class="bead-toggle" id="beadToggle" type="button" role="switch" aria-checked="false">切替</button>
+          <div class="bead-track" id="beadTrack" aria-label="1D 液体スライダー"></div>
+          <output class="bead-output" id="beadValue">35%</output>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Wake（航跡・マグネットスポット）</h2>
+        <small>カーソル移動に粘性のある墨跡リボンや歪みドロップが追従します．</small>
+        <div class="tile-surface" id="wakePad">カーソルを動かして試す</div>
+        <div class="tile-controls">
+          <button class="tile-btn" data-wake-style="trail" aria-pressed="true" type="button">trail</button>
+          <button class="tile-btn" data-wake-style="magnet" aria-pressed="false" type="button">magnet</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Brim（縁のフォーカス・ホバー発光）</h2>
+        <small>角丸の外周に沿って液体が回り込み，ポインタ付近へ膨らみます．</small>
+        <div class="brim-field" id="brimField">
+          <input class="brim-input" id="brimInput" type="text" placeholder="フォーカスして試す" />
+        </div>
+        <div class="tile-controls">
+          <button class="brim-btn" id="brimBtn" type="button">ボタンでも確認</button>
+          <button class="tile-btn" id="brimPulse" type="button">パルス通知</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Plume（吹き出し首・湧き出し分離）</h2>
+        <small>アンカーから単一閉パスで湧き出し，bud は途中でくびれが千切れます．</small>
+        <div class="plume-stage" id="plumeStage">
+          <div class="plume-panel" id="plumePanel">湧き出しパネル</div>
+          <button class="plume-anchor" id="plumeAnchor" type="button" aria-expanded="false">開く</button>
+        </div>
+        <div class="tile-controls">
+          <button class="tile-btn" data-plume-style="callout" aria-pressed="true" type="button">callout</button>
+          <button class="tile-btn" data-plume-style="bud" aria-pressed="false" type="button">bud</button>
+          <button class="tile-btn" id="plumePulse" type="button">ゆらす</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Bridge（毛管液橋ステッパー）</h2>
+        <small>ステップを押すと液橋がカスケードし，接続元から波が伝わります．</small>
+        <div class="bridge-stage" id="bridgeStage">
+          <button class="bridge-step is-reached" data-bridge-step="0" type="button">1</button>
+          <button class="bridge-step" data-bridge-step="1" type="button">2</button>
+          <button class="bridge-step" data-bridge-step="2" type="button">3</button>
+        </div>
+        <div class="tile-controls">
+          <button class="tile-btn" id="bridgePulse" type="button">波パルス</button>
+          <button class="tile-btn" id="bridgeSag" aria-pressed="false" type="button">重力たわみ</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Swell（うねり・メニスカス・過引張り）</h2>
+        <small>上下ドラッグで水位操作やオーバースクロール液面を体験できます．</small>
+        <div class="tile-surface swell-surface" id="swellBox">上下にドラッグして引く</div>
+        <div class="tile-controls">
+          <button class="tile-btn" data-swell-style="meniscus" aria-pressed="true" type="button">meniscus</button>
+          <button class="tile-btn" data-swell-style="divider" aria-pressed="false" type="button">divider</button>
+          <button class="tile-btn" data-swell-style="marble" aria-pressed="false" type="button">marble</button>
+          <button class="tile-btn" data-swell-style="overscroll" aria-pressed="false" type="button">overscroll</button>
+          <button class="tile-btn" id="swellPush" type="button">波を立てる</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Splash（粘性飛沫・吸引着水）</h2>
+        <small>クリックで余白まで弾け，吸引ボタンを引いて離すと着水します．</small>
+        <div class="tile-surface splash-pad" id="splashPad">
+          <span>面をクリックして飛沫</span>
+          <button class="splash-attract" id="splashAttract" type="button">長押しして引いて離す</button>
+        </div>
+        <div class="tile-controls">
+          <button class="tile-btn" data-splash-style="burst" aria-pressed="true" type="button">burst</button>
+          <button class="tile-btn" data-splash-style="bloom" aria-pressed="false" type="button">bloom</button>
         </div>
       </div>
     </section>
