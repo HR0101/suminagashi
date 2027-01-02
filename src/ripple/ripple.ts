@@ -218,6 +218,11 @@ export class Ripple {
 
   /** すべての波紋を即座に消去する． */
   clear(): void {
+    if (this.#isDisposed) {
+      return;
+    }
+    stopTask(this.#advance);
+    stopTask(this.#draw);
     this.#droplets.length = 0;
     this.#context.clearRect(0, 0, this.#width, this.#height);
   }
@@ -390,9 +395,13 @@ export class Ripple {
     if (this.#isDisposed) {
       return false;
     }
+    const isReduced = this.#isReduced();
     let isMoving = false;
     for (let index = this.#droplets.length - 1; index >= 0; index--) {
       const droplet = this.#droplets[index]!;
+      if (isReduced) {
+        settleShape(droplet);
+      }
       const radiusMoving = droplet.radius.step(deltaSeconds);
       const alphaMoving = droplet.alpha.step(deltaSeconds);
       let wobbleMoving = false;
@@ -480,6 +489,14 @@ export class Ripple {
       context.bezierCurveTo(c1x, c1y, c2x, c2y, xs[p2]!, ys[p2]!);
     }
     context.closePath();
+  }
+}
+
+/** 広がりとゆらぎを省き，広がりきった形にする．薄れて消える動きは残す． */
+function settleShape({ radius, harmonics }: Droplet): void {
+  radius.jumpTo(radius.target);
+  for (const { amplitude } of harmonics) {
+    amplitude.jumpTo(0);
   }
 }
 

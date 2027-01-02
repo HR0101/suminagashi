@@ -150,6 +150,18 @@ function jumpDroplet(droplet: DropletState, rect: MeasuredRect, blend: number): 
   droplet.blend.jumpTo(blend);
 }
 
+/** その形が，すでに行き先になっているかどうか． */
+function isHeadingTo(droplet: DropletState, rect: MeasuredRect): boolean {
+  return (
+    droplet.centerX.target === rect.centerX &&
+    droplet.centerY.target === rect.centerY &&
+    droplet.halfWidth.target === rect.halfWidth &&
+    droplet.halfHeight.target === rect.halfHeight &&
+    droplet.radius.target === rect.radius &&
+    droplet.blend.target === 1
+  );
+}
+
 function targetDroplet(droplet: DropletState, rect: MeasuredRect, blend: number): void {
   droplet.centerX.target = rect.centerX;
   droplet.centerY.target = rect.centerY;
@@ -224,7 +236,12 @@ export class Flow {
     this.#activeElement = element;
     this.#observeElement(element);
     const shouldJump = Boolean(options.immediate) || this.#isReduced();
+    const droplets = [this.#lead, this.#trail];
     if (!element) {
+      // 何も選んでいないまま，もう一度外された場合は，変わるものがない．
+      if (!previous && droplets.every(({ blend }) => blend.target === 0 && blend.isAtRest())) {
+        return;
+      }
       if (shouldJump) {
         this.#lead.blend.jumpTo(0);
         this.#trail.blend.jumpTo(0);
@@ -237,6 +254,11 @@ export class Flow {
     }
     const rect = this.#measureElement(element);
     if (!rect) {
+      return;
+    }
+    // 同じ要素を選び直されても，行き先が変わらなければ起こさない．
+    const isSameGoal = droplets.every((droplet) => isHeadingTo(droplet, rect));
+    if (element === previous && isSameGoal && !shouldJump) {
       return;
     }
     const isInitialReveal = !previous && this.#lead.blend.current <= 0 && this.#trail.blend.current <= 0;
@@ -371,13 +393,14 @@ export class Flow {
     }
     const frame = measureFrame(this.#container);
     const { x, y, width, height } = toLocalRect(frame, element.getBoundingClientRect());
-    const radius = this.#options.radius ?? readCornerRadius(element, width, height) + this.#padding;
+    const { radius } = this.#options;
+    const isRadiusGiven = radius !== undefined && Number.isFinite(radius) && radius >= 0;
     return {
       centerX: x + width / 2,
       centerY: y + height / 2,
       halfWidth: width / 2 + this.#padding,
       halfHeight: height / 2 + this.#padding,
-      radius: Math.max(radius, 0),
+      radius: isRadiusGiven ? radius : readCornerRadius(element, width, height) + this.#padding,
     };
   }
 

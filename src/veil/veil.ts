@@ -143,10 +143,10 @@ export class Veil {
    * @param progress 目標割合（0〜1）．
    */
   to(progress: number): void {
-    const clamped = clampUnit(progress, "progress");
     if (this.#isDisposed) {
       return;
     }
+    const clamped = clampUnit(progress, "progress");
     if (this.#isReduced()) {
       // 同じ値を渡されるたびに描き直したり，引いている途中の状態を消したりしない．
       if (this.#progress.current !== clamped || this.#progress.target !== clamped) {
@@ -166,16 +166,13 @@ export class Veil {
 
   /** 動きを伴わずにせり出し割合を設定する． */
   set(progress: number): void {
-    const clamped = clampUnit(progress, "progress");
     if (this.#isDisposed) {
       return;
     }
+    const clamped = clampUnit(progress, "progress");
     this.#isPulling = false;
-    this.#progress.jumpTo(clamped);
-    this.#pullAmount.jumpTo(0);
-    for (const wave of this.#waves) {
-      wave.jumpTo(0);
-    }
+    this.#progress.target = clamped;
+    this.#settle();
     this.#draw(0);
     this.#notify();
   }
@@ -196,20 +193,13 @@ export class Veil {
    * @param place 辺に沿った位置（0〜1）．既定は中央（0.5）．
    */
   pull(amountPx: number, place = 0.5): void {
-    assertFinite(amountPx, "amountPx");
-    const safePlace = clampUnit(place, "place");
     if (this.#isDisposed) {
       return;
     }
+    assertFinite(amountPx, "amountPx");
+    const safePlace = clampUnit(place, "place");
     this.#isPulling = true;
-    const clampedAmount = Math.max(amountPx, 0);
-    if (this.#isReduced()) {
-      this.#pullAmount.jumpTo(clampedAmount);
-      this.#pullPlace.jumpTo(safePlace);
-      this.#draw(0);
-      return;
-    }
-    this.#pullAmount.jumpTo(clampedAmount);
+    this.#pullAmount.jumpTo(Math.max(amountPx, 0));
     this.#pullPlace.jumpTo(safePlace);
     this.#draw(0);
   }
@@ -236,9 +226,12 @@ export class Veil {
 
   /** 辺に局所的な波を与える． */
   push(strength = 1, place = Math.random()): void {
+    if (this.#isDisposed) {
+      return;
+    }
     assertFinite(strength, "strength");
     const safePlace = clampUnit(place, "place");
-    if (this.#isDisposed || this.#isReduced()) {
+    if (this.#isReduced()) {
       return;
     }
     this.#injectWave(safePlace, strength * WAVE_BASE_SPEED);
@@ -271,6 +264,9 @@ export class Veil {
 
   /** 動作中に現在の progress を受け取るリスナーを登録する． */
   onUpdate(listener: VeilListener): () => void {
+    if (this.#isDisposed) {
+      return () => {};
+    }
     this.#listeners.add(listener);
     return () => {
       this.#listeners.delete(listener);
@@ -292,6 +288,17 @@ export class Veil {
 
   #isReduced(): boolean {
     return this.#respectsReducedMotion && prefersReducedMotion();
+  }
+
+  /** 動きを省き，目標の位置で静止した状態にする．引いている間は，引いた形を残す． */
+  #settle(): void {
+    this.#progress.jumpTo(this.#progress.target);
+    if (!this.#isPulling) {
+      this.#pullAmount.jumpTo(0);
+    }
+    for (const wave of this.#waves) {
+      wave.jumpTo(0);
+    }
   }
 
   #injectWave(place: number, speed: number): void {
@@ -356,6 +363,10 @@ export class Veil {
   readonly #advance: FrameTask = (deltaSeconds) => {
     if (this.#isDisposed) {
       return false;
+    }
+    if (this.#isReduced()) {
+      // 動いている途中で設定が変わった場合も，残りの動きを省く．
+      this.#settle();
     }
     let isMoving = this.#progress.step(deltaSeconds);
     if (!this.#isPulling) {

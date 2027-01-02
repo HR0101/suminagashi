@@ -70,6 +70,8 @@ export interface MockElement {
   parent: MockElement | null;
   readonly clientWidth: number;
   readonly clientHeight: number;
+  scrollLeft: number;
+  scrollTop: number;
   setAttribute: (k: string, v: string) => void;
   append: (...nodes: MockElement[]) => void;
   appendChild: (child: MockElement) => MockElement;
@@ -182,6 +184,8 @@ export function createMockElement(
     querySelector: () => null,
     querySelectorAll: () => [],
     parent: null,
+    scrollLeft: 0,
+    scrollTop: 0,
     get clientWidth() {
       return this.parent?.width ?? this.width;
     },
@@ -267,6 +271,7 @@ export function installDomMocks(): {
   g["getComputedStyle"] = () => ({ position: "static" });
   g["ResizeObserver"] = class {
     observe() {}
+    unobserve() {}
     disconnect() {}
   };
   g["IntersectionObserver"] = class {

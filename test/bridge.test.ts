@@ -600,3 +600,31 @@ test("clear と dispose の冪等解放・原状復帰・破棄後無害化", ()
   assert.equal(bridge.edgeCount, 0);
   assert.equal(countPendingFrames(), 0);
 });
+
+test("setSteps で先頭に加えたり途中を抜いたりしても，名前は今の順番に合う", () => {
+  const [x, a, b, c] = [20, 120, 220, 320].map((left) => mockElement(left, 40, 40, 40)) as [
+    MockElement,
+    MockElement,
+    MockElement,
+    MockElement,
+  ];
+  const { bridge } = createStage({ steps: [a, b, c] });
+  bridge.toStep(2);
+  runUntilIdle();
+  const canPulse = (id: string): boolean => {
+    bridge.pulse(id);
+    const isFound = countPendingFrames() > 0;
+    runUntilIdle();
+    return isFound;
+  };
+  for (const [steps, count] of [
+    [[x, a, b, c], 3],
+    [[a, c], 1],
+    [[a, b, c], 2],
+  ] as const) {
+    bridge.setSteps(steps);
+    runUntilIdle();
+    const found = [0, 1, 2].filter((index) => canPulse(`step-${index}`));
+    assert.deepEqual(found, [0, 1, 2].slice(0, count));
+  }
+});

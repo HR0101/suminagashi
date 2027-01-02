@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import {
   advanceFrame,
+  changeReducedMotion,
   countPendingFrames,
   interruptLastUpdate,
   reducedMotion,
@@ -22,6 +23,8 @@ class RecordingContext {
   globalCompositeOperation = "source-over";
   /** 直前の1回の描画で塗った領域．奥の境界線から順に並ぶ． */
   regions: { color: string; curves: Curve[] }[] = [];
+  /** 数値でない座標が渡されたかどうか． */
+  hasInvalidPoint = false;
   #curves: Curve[] = [];
   #last: Point = [0, 0];
 
@@ -37,6 +40,7 @@ class RecordingContext {
     this.#last = [x, y];
   }
   lineTo(x: number, y: number): void {
+    this.hasInvalidPoint ||= !Number.isFinite(x) || !Number.isFinite(y);
     this.#last = [x, y];
   }
   bezierCurveTo(...[ax, ay, bx, by, x, y]: [number, number, number, number, number, number]): void {
@@ -370,4 +374,91 @@ test("通知の中で同じ割合を渡し続けても，静止すれば止ま�
   tide.to([3, 1]);
   runUntilIdle();
   assert.deepEqual(tide.shares, [0.75, 0.25]);
+});
+
+test("動いている途中で動きを減らす設定になると，その場で目標に着いて止まる", () => {
+  const { tide, context } = createStage({ sway: 0.5 });
+  tide.to([3, 1]);
+  advanceFrame();
+  advanceFrame();
+  assert.ok(tide.shares[0]! < 0.75);
+  changeReducedMotion(true);
+  advanceFrame();
+  assert.equal(tide.shares[0], 0.75);
+  assert.equal(measureSwing(context.regions[0]!.curves), 0);
+  assert.equal(countPendingFrames(), 0);
+  // 設定を戻すと，揺らし続ける動きも再開する．
+  changeReducedMotion(false);
+  for (let frame = 0; frame < 60; frame++) {
+    advanceFrame();
+  }
+  assert.ok(measureSwing(context.regions[0]!.curves) > 0);
+});
+
+test("set は前の波を残さず，揺らし続けている間は平らに飛ばない", () => {
+  const { tide, context } = createStage();
+  tide.push(0, { strength: 1, place: 0 });
+  advanceFrame();
+  advanceFrame();
+  assert.ok(measureSwing(context.regions[0]!.curves) > 1);
+  tide.set([1, 3]);
+  advanceFrame();
+  assert.equal(measureSwing(context.regions[0]!.curves), 0);
+  assert.equal(countPendingFrames(), 0);
+
+  const swaying = createStage({ sway: 1 });
+  for (let frame = 0; frame < 120; frame++) {
+    advanceFrame();
+  }
+  const before = measureSwing(swaying.context.regions[0]!.curves);
+  swaying.tide.set([1, 1]);
+  advanceFrame();
+  const after = measureSwing(swaying.context.regions[0]!.curves);
+  assert.ok(before > 2 && after > before / 2, `揺れの幅: ${before} → ${after}`);
+});
+
+test("大きさが0の間は描かず，揺らし続けるループも止め，表示されると再開する", () => {
+  const { tide, container, context, notifyResize } = createStage({ sway: 1 }, [0, 0]);
+  tide.push(0);
+  runUntilIdle();
+  assert.equal(context.hasInvalidPoint, false);
+  assert.equal(context.regions.length, 0);
+  container.clientWidth = WIDTH;
+  container.clientHeight = HEIGHT;
+  notifyResize();
+  for (let frame = 0; frame < 30; frame++) {
+    advanceFrame();
+  }
+  assert.ok(countPendingFrames() > 0);
+  assert.ok(measureSwing(context.regions[0]!.curves) > 0);
+});
+
+test("破棄したあとは，不正な値を渡しても何も起こらない", () => {
+  const { tide } = createStage({ values: [1, 3] });
+  runUntilIdle();
+  tide.dispose();
+  tide.to([Number.NaN]);
+  tide.set([-1]);
+  tide.push(0, { strength: Number.NaN });
+  tide.configure({ sway: Number.NaN });
+  tide.onUpdate(() => assert.fail("破棄したあとに呼ばれました"))();
+  tide.set([3, 1]);
+  assert.equal(tide.shares[0], 0.25);
+  assert.equal(countPendingFrames(), 0);
+});
+
+test("表示の監視を使えない環境でも描き，見えたという通知だけではループを起こさない", () => {
+  const original = globalThis.IntersectionObserver;
+  Reflect.deleteProperty(globalThis, "IntersectionObserver");
+  try {
+    const { context } = createStage();
+    assert.equal(context.regions.length, 1);
+  } finally {
+    globalThis.IntersectionObserver = original;
+  }
+  const { notifyVisible } = createStage();
+  runUntilIdle();
+  notifyVisible(false);
+  notifyVisible(true);
+  assert.equal(countPendingFrames(), 0);
 });

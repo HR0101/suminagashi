@@ -63,7 +63,24 @@ export function getClock(): number {
 }
 
 export const reportedErrors: unknown[] = [];
-export const reducedMotion = { matches: false };
+const reducedMotionListeners = new Set<() => void>();
+export const reducedMotion = {
+  matches: false,
+  addEventListener: (_type: string, listener: () => void): void => {
+    reducedMotionListeners.add(listener);
+  },
+  removeEventListener: (_type: string, listener: () => void): void => {
+    reducedMotionListeners.delete(listener);
+  },
+};
+
+/** 動きを減らす設定を切り替え，監視している処理に知らせる． */
+export function changeReducedMotion(isReduced: boolean): void {
+  reducedMotion.matches = isReduced;
+  for (const listener of [...reducedMotionListeners]) {
+    listener();
+  }
+}
 
 /** スタイルの書き込み回数を数えられる要素． */
 export class FakeElement extends EventTarget {
