@@ -408,17 +408,38 @@ function expectInkAround(span: Element): void {
   }
 }
 
+/**
+ * 行内要素の途中の，指定した文字数のところで折り返すように，囲む要素の幅を決める．
+ * 文字の幅は，入っているフォントによって変わるため，その場で測る．
+ */
+function wrapInside(text: HTMLElement, span: HTMLElement, characterCount: number): void {
+  text.style.whiteSpace = "nowrap";
+  const { left, width } = span.getBoundingClientRect();
+  const characterWidth = width / span.textContent!.length;
+  // 端数で折り返す位置が前後しないように，半文字分の余裕を加える．
+  const room = (characterCount + 0.5) * characterWidth;
+  text.style.width = `${left - text.getBoundingClientRect().left + room}px`;
+  text.style.whiteSpace = "";
+}
+
 test("Bleed: 行の途中で折り返す行内要素に直接付けても，すべての行に描く", async () => {
-  const text = createBox("width:200px;margin:20px;font:16px/28px sans-serif");
+  const text = createBox("margin:20px;font:16px/28px sans-serif");
   const samples = [
     // 2行目が1行目より左から始まり，左から右への幅が負になる形．
-    { before: "前置きの長い文章です", inside: "折り返す強調" },
-    { before: "前置き", inside: "三行にわたって折り返す，とても長い強調の文章をここに書きます" },
+    { before: "前置きの長い文章です", inside: "折り返す強調", room: 2, lineCount: 2 },
+    {
+      before: "前置き",
+      inside: "三行にわたって折り返す，とても長い強調の文章をここに書きます",
+      room: 9,
+      lineCount: 3,
+    },
   ];
-  for (const { before, inside } of samples) {
+  for (const { before, inside, room, lineCount } of samples) {
     text.innerHTML = `${before}<span>${inside}</span>後ろの文章`;
     const span = text.querySelector("span")!;
-    expect(span.getClientRects().length > 1, "折り返していません");
+    wrapInside(text, span, room);
+    const { length } = span.getClientRects();
+    expect(length === lineCount, `行の数: ${length}（期待した数 ${lineCount}）`);
     const bleed = createBleed(span, { fill: "#000", roughness: 0, progress: 1 });
     await waitFrames(3);
     expectInkAround(span);
@@ -428,16 +449,20 @@ test("Bleed: 行の途中で折り返す行内要素に直接付けても，す�
 });
 
 test("Bleed: 行内要素の折り返しが，親の幅に合わせて変わっても付いていく", async () => {
-  const text = createBox("width:420px;margin:20px;font:16px/28px sans-serif");
+  const text = createBox("margin:20px;font:16px/28px sans-serif");
   text.innerHTML = "前置きの文章です<span>途中で折り返すことになる強調</span>後ろの文章";
   const span = text.querySelector("span")!;
+  const { length } = span.textContent!;
+  wrapInside(text, span, length);
   const bleed = createBleed(span, { fill: "#000", roughness: 0, progress: 1 });
-  await waitFrames(3);
-  expect(span.getClientRects().length === 1, "最初から折り返しています");
-  expectInkAround(span);
-  for (const width of [200, 420]) {
-    text.style.width = `${width}px`;
+  for (const { room, isWrapped } of [
+    { room: length, isWrapped: false },
+    { room: 4, isWrapped: true },
+    { room: length, isWrapped: false },
+  ]) {
+    wrapInside(text, span, room);
     await waitFrames(3);
+    expect(span.getClientRects().length > 1 === isWrapped, `${room}文字分の幅での折り返しが違います`);
     expectInkAround(span);
   }
   bleed.dispose();
