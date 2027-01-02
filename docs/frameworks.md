@@ -33,7 +33,13 @@ export function Stage() {
 
 注意点として，1 つの要素に複数の `useMotion` を同時に適用すると `configure()` が上書きし合うため，要素ごとに 1 つの `useMotion` にまとめてください．
 
-また，新パターン用の `useFlow(containerRef, activeRef, options)`・`useRipple(ref, options)`・`useVeil(ref, progress, options)` も同様に StrictMode 対応済みです．
+また，各 UI パターン用のフックも StrictMode 対応済みです．
+
+- インタラクション／単体表現：`useFlow(containerRef, activeRef, options)`・`useRipple(ref, options)`・`useVeil(ref, progress, options)`・`useTide(ref, values, options)`
+- ローダー／入力／航跡／輪郭：`useSwirl(ref, options)`・`useBead(ref, value, options)`・`useWake(ref, options)`・`useBrim(ref, options)`・`useSplash(ref, options)`
+- 複合・要素間・スクロール連動：`usePlume(ref, isOpen, options)`（`panel`/`anchor` に ref 許容）・`useBridge(ref, options)`（`steps`/`edges` に ref 許容）・`useSwell(ref, options)`（`source` に ref 許容）
+
+`usePlume` と `useBridge` は初回マウント時にそれぞれ `open`・`steps`/`step`/`edges` に応じて即座に配置され，以降の再レンダリングで値や対象要素が変わったときだけばねアニメーションで追従します．`useSwell` も `progress` の変更を検出して `to(progress)` へ滑らかに同期します．
 
 ## Vue 3
 

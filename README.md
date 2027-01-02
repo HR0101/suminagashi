@@ -6,7 +6,7 @@
 
 ## UI に合わせた液体パターンの選び方
 
-表1：suminagashi が提供する 5 つの液体表現パターン
+表1：suminagashi が提供する 13 種類の液体表現パターン
 
 | パターン | 入口 | 向いている UI |
 | --- | --- | --- |
@@ -15,6 +15,14 @@
 | **Ripple（波紋）** | `suminagashi/ripple` | ボタン・カード・リスト項目のタップ／クリック／長押しフィードバック |
 | **Veil（幕・辺）** | `suminagashi/veil` | pull-to-refresh，スワイプドロワー，シート端のオーバースクロール，画面遷移カーテン |
 | **Tide（潮目）** | `suminagashi/tide` | 投票や進捗の競り合い，水位計，複数比率の液体ゲージ |
+| **Swirl（渦・脈動）** | `suminagashi/swirl` | スピナー，進捗リング，AI 待機オーブ，スケルトンシマー |
+| **Bead（水玉・軌道）** | `suminagashi/bead` | トグルスイッチ，スライダー，1D 進捗バー（つまみとメニスカス） |
+| **Wake（航跡）** | `suminagashi/wake` | ポインタ追従リボン，マグネットスポット，ホバー背景追従 |
+| **Brim（縁・輪郭）** | `suminagashi/brim` | 入力欄やカードの角丸に沿うフォーカスリング，ホバー発光，完了パルス |
+| **Plume（吹き出し・湧き出し）** | `suminagashi/plume` | ツールチップ，ポップオーバー，ドロップダウン，吹き出し付きオーバーレイ |
+| **Bridge（液橋・接続）** | `suminagashi/bridge` | ステッパー，ウィザード，タイムライン，ノードグラフ間の流体接続 |
+| **Swell（うねり・境界波）** | `suminagashi/swell` | スクロール連動の波形区切り，読書進捗メニスカス，マーブル背景，両端オーバースクロール |
+| **Splash（飛沫・着水）** | `suminagashi/splash` | いいね／達成の粘性飛沫，コンテナ外への余白飛び散り，Drag & Drop 吸引着水 |
 
 ## 試す
 
@@ -26,7 +34,7 @@ npm install
 npm run dev
 ```
 
-表示されたアドレスを開くと，カード，丸いボタン，メニューが融合するデモを操作できます．
+表示されたアドレスを開くと，カードやボタンが融合するデモに加えて，全 13 種類の液体パターン見本を1ページで操作できます．
 
 ## 要素を動かす
 
@@ -240,6 +248,170 @@ tide.push(0); // 1番目の勢力の側から押して波を立てる
 | `shares`，`onUpdate(listener)` | 表示中の割合です．動いている途中は，実際の得票率と異なります |
 | `dispose()` | 境界線を消し，`container` のスタイルを元に戻します |
 
+## 渦やオーブで待機を描く（Swirl）
+
+```ts
+import { createSwirl } from "suminagashi/swirl";
+
+const swirl = createSwirl(loader, { style: "ring", fill: "#14181c" });
+swirl.setProgress(0.65); // 不確定回転から確定リングへシームレスに移行する
+```
+
+回転ローダー，呼吸する墨オーブ，波打つスケルトンシマーを背面 Canvas に描きます．画面外（`IntersectionObserver`）や静止状態では共有描画ループを自動停止します．
+
+表11：`createSwirl` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style` | `"ring"`（既定，回転・進捗リング），`"orb"`（呼吸オーブ），`"shimmer"`（シマー帯） |
+| `active`，`progress` | `active` は初期動作状態（既定 `true`），`progress` は `0..1` または `null`（不確定，既定） |
+| `fill`，`speed`，`lineWidth`，`radius`，`wobble`，`response` | 塗り，速度倍率（既定 `1`），線幅（既定 `3`），半径，ゆらぎ（`0..1` 既定 `0.45`），応答時間（既定 `0.42`） |
+| `start()`，`stop()`，`setProgress(value)`，`pulse(strength?)` | 開始・収束停止・確定進捗と不確定の切替・一時脈動を行います |
+| `configure(options)`，`dispose()` | 設定の動的更新と，監視・描画ループ・Canvas の解放を行います |
+
+## 水玉やメニスカスで 1D 状態を描く（Bead）
+
+```ts
+import { createBead } from "suminagashi/bead";
+
+const bead = createBead(toggle, { style: "toggle", fill: "#14181c", viscosity: 0.6 });
+bead.toggle(); // 先行液滴と追従液滴がメタボール接続で伸びて反転する
+```
+
+トグルスイッチのくびれ分離や，1D スライダー・プログレスバーのメニスカス充填を，格子計算なしの解析パスで描きます．
+
+表12：`createBead` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style`，`axis`，`value` | `"toggle"`（既定）か `"track"`，向き `"x"`（既定）／`"y"`，初期値（`0..1` 既定 `0`） |
+| `fill`，`trackFill`，`padding`，`showKnob` | 塗り，軌道背景塗り，内側余白（px 既定 `0`），`"track"` 時の先端つまみ表示（既定 `false`） |
+| `viscosity`，`response`，`dampingRatio` | 粘り気（`0..1` 既定 `0.6`），先行ばねの応答時間（既定 `0.28`），減衰比（既定 `0.85`） |
+| `to(value)`，`set(value)`，`toggle()`，`nudge(strength?)` | 滑らかな移動／即時設定／反転／表面張力振動の付与を行います |
+| `configure(settings)`，`onUpdate(listener)`，`dispose()` | 設定変更・現在値購読・解放を行います |
+
+## ポインタの航跡を描く（Wake）
+
+```ts
+import { createWake } from "suminagashi/wake";
+
+const wake = createWake(surface, { style: "trail", fill: "rgba(20, 24, 28, 0.18)" });
+```
+
+連結ばね鎖によって，カーソルに追従する先細りの墨跡リボン（`"trail"`）や速度方向へ伸び歪むマグネットスポット（`"magnet"`）を描きます．
+
+表13：`createWake` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style`，`trigger` | `"trail"`（既定）／`"magnet"`，入力発火 `"pointer"`（既定）／`"manual"` |
+| `fill`，`radius`，`length`，`viscosity` | 塗り，基準半径（px 既定 `18`），鎖の節点数（`2..16` 既定 `8`），粘り気（`0..1` 既定 `0.55`） |
+| `response`，`dampingRatio`，`fadeResponse` | 追従応答（既定 `0.16`），減衰比（既定 `0.85`），出現・消滅応答（既定 `0.25`） |
+| `move(x, y)`，`leave()`，`clear()` | 手動追従・離脱フェード・即時消去を行います（`isActive` で表示状態を参照） |
+| `configure(options)`，`dispose()` | 設定更新と，イベント購読・ループ・Canvas の解放を行います |
+
+## 外周に沿って縁を光らせる（Brim）
+
+```ts
+import { createBrim } from "suminagashi/brim";
+
+const brim = createBrim(fieldWrapper, { fill: "#14181c", lineWidth: 2.5, swell: 4 });
+brim.pulse(); // 完了やバリデーション通知の波紋を外周全体へ走らせる
+```
+
+角丸矩形の外周パラメータに沿って，起点から左右へ回り込むフォーカスリングやポインタ付近で内向きに膨らむホバー発光を描きます．
+
+表14：`createBrim` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `trigger`，`fill`，`lineWidth`，`radius`，`swell` | `"both"`（既定）／`"hover"`／`"focus"`／`"manual"`，塗り，線幅（既定 `2.5`），角丸（省略時は CSS から取得），ホバー膨らみ量（px 既定 `4`） |
+| `response`，`dampingRatio`，`respectReducedMotion` | 展開応答（既定 `0.35`），減衰比（既定 `0.82`），視差効果の抑制追従（既定 `true`） |
+| `focus(place?)`，`blur()`，`hover(x, y)`，`leave()` | フォーカス・解除・ホバー位置更新・ホバー解除を行います（`isFocused` 参照可） |
+| `pulse(strength?, place?)`，`configure(options)`，`dispose()` | 外周への太さパルス・設定更新・解放を行います |
+
+## 吹き出しや湧き出しを重ねる（Plume）
+
+```ts
+import { createPlume } from "suminagashi/plume";
+
+const plume = createPlume(stage, { panel: popover, anchor: triggerBtn, style: "callout" });
+plume.open();
+```
+
+アンカー起点とパネル本体を継ぎ目のない単一閉パスで結び，吹き出し首を維持する `"callout"` と，展開途中でくびれが千切れて独立する `"bud"` を描きます．
+
+表15：`createPlume` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style`，`panel`，`anchor`，`open` | `"callout"`（既定）／`"bud"`，パネル要素または矩形，アンカー（要素・座標・定位置），初期開閉（既定 `false`） |
+| `fill`，`padding`，`radius`，`neckWidth`，`tipRadius` | 塗り，余白（既定 `0`），角丸（省略時は `panel` または `12`），首幅（既定 `24`），先端丸み（既定 `4`） |
+| `tension`，`wobble`，`response`，`dampingRatio`，`renderPath` | メニスカス広がり（既定 `0.55`），ゆらぎ（既定 `0.35`），応答（既定 `0.38`），減衰比（既定 `0.78`），カスタム描画フック |
+| `open(options?)`，`close(options?)`，`toggle()`，`set(isOpen)` | 開閉と即時切替を行います（`isOpen`・`progress`・`onUpdate` 参照可） |
+| `setAnchor(anchor)`，`setPanel(panel)`，`pulse(strength?)`，`refresh()`，`configure(settings)`，`dispose()` | 対象の付け替え・表面張力パルス・再計測・設定更新・解放を行います |
+
+## 要素間を毛管液橋でつなぐ（Bridge）
+
+```ts
+import { createBridge } from "suminagashi/bridge";
+
+const bridge = createBridge(stepper, { steps: [step1, step2, step3], trackFill: "#e4e9ec" });
+bridge.toStep(2); // ステップ間を液橋がカスケード流動して接続する
+```
+
+ステッパー／ウィザードの連続ステップやノードグラフの要素間を，両端メニスカスと重力たわみを持つ 3 次ベジェ液管で結びます．
+
+表16：`createBridge` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `steps`，`step`，`edges`，`port` | 連続ステップ要素列，初期ステップ（既定 `0`），個別エッジ定義配列，接続ポート（`"auto"` 既定） |
+| `fill`，`trackFill`，`lineWidth`，`meniscus`，`curvature`，`sag`，`viscosity` | 塗り，未充填軌道塗り，線幅（既定 `5`），メニスカス（既定 `0.6`），曲率（既定 `0.42`），重力たわみ（既定 `0`），粘り気（既定 `0.55`） |
+| `setSteps(elements, options?)`，`toStep(step, options?)` | ステッパー要素列の設定とカスケード遷移を行います |
+| `connect(from, to, options?)`，`disconnect(...)`，`setEdges(edges, options?)`，`setProgress(id, progress, options?)` | 個別エッジの追加・切断・一括同期・充填率制御を行います |
+| `pulse(idOrFrom?, options?)`，`preview(from, x, y, options?)`，`clearPreview(options?)`，`configure(settings)`，`refresh()`，`clear()`，`dispose()` | 伝播パルス・ドラッグ仮ワイヤ・再計測・全消去・解放を行います |
+
+## スクロールのうねり・境界波を描く（Swell）
+
+```ts
+import { createSwell } from "suminagashi/swell";
+
+const swell = createSwell(readerHeader, { style: "meniscus", edge: "bottom", source: "window" });
+```
+
+スクロールの速度や位置に反応する波形区切り（`"divider"`），壁際メニスカス付き進捗液面（`"meniscus"`），墨流しマーブル帯（`"marble"`），両端オーバースクロール液面（`"overscroll"`）を描きます．
+
+表17：`createSwell` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style`，`edge`，`axis`，`source`，`progress`，`layers` | `"divider"`（既定）／`"meniscus"`／`"marble"`／`"overscroll"`，基準辺，軸，スクロール源，進捗（`0..1`），層数（`1..6`） |
+| `fill`，`amplitude`，`tension`，`meniscus`，`warp`，`sway`，`sensitivity` | 単色または層配列の塗り，波高（既定 `16`），張り（既定 `0.5`），メニスカス，位相歪み，環境揺らぎ（既定 `0`），感度（既定 `1`） |
+| `to(progress)`，`set(progress)`，`scroll(deltaPx, progress?)` | 境界・進捗を目標へ追従／即時設定／スクロール入力します |
+| `pull(amountPx, place?)`，`release()`，`push(strength?, place?)` | オーバースクロールの引張り・離脱復帰・局所波インパルスを与えます |
+| `configure(settings)`，`refresh()`，`onUpdate(listener)`，`dispose()` | 設定更新・再計測・状態購読・解放を行います（`progress`・`overscroll` 参照可） |
+
+## 飛沫と吸引着水で反応する（Splash）
+
+```ts
+import { createSplash } from "suminagashi/splash";
+
+const splash = createSplash(card, { style: "burst", trigger: "drop", bleed: 16 });
+```
+
+押下や完了時に粘性ブリッジを伴って弾ける飛沫（`"burst"`／`"bloom"`）と，Drag & Drop 時にポインタへ液柱を伸ばして着水させる吸引（`attract`／`absorb`）を描きます．`bleed` で要素境界の外側へもはみ出して描画できます．
+
+表18：`createSplash` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `style`，`trigger` | `"burst"`（既定，鋭い飛散）／`"bloom"`（大粒が開き溶ける），`"click"`（既定）／`"pointerdown"`／`"drop"`／`"manual"` |
+| `fill`，`count`，`radius`，`viscosity`，`bleed` | 塗り，小滴数（`3..16` 既定 `8`），基準半径，粘り気（`0..1` 既定 `0.55`），要素外余白（px 既定 `0`） |
+| `response`，`fadeResponse`，`respectReducedMotion` | 飛散応答（既定 `0.42`），消滅応答（既定 `0.38`），視差効果の抑制追従（既定 `true`） |
+| `burst(x?, y?, options?)`，`attract(x, y)`，`release()`，`absorb(x?, y?, options?)`，`clear()` | 手動飛沫・吸引開始・吸い戻し・着水飛沫・全消去を行います（`activeCount`・`isAttracting` 参照可） |
+| `configure(options)`，`dispose()` | 設定更新と，イベント購読・ループ・Canvas の解放を行います |
+
 ## Reactで使う
 
 ```tsx
@@ -269,7 +441,7 @@ function Stage() {
 
 動きは要素に直接書き込むため，アニメーション中に再レンダリングは起こりません．
 
-表11：フックの一覧
+表19：フックの一覧
 
 | 名前 | 内容 |
 | --- | --- |
@@ -281,6 +453,14 @@ function Stage() {
 | `useFlow(containerRef, activeRef, options)` | 選択要素間を流れる液体インジケータを描きます |
 | `useRipple(ref, options)` | タップやクリックに反応して広がる有機的な波紋を描きます |
 | `useVeil(ref, progress, options)` | 任意の 4 辺からたわみ・せり出しを行う液体膜を描きます |
+| `useSwirl(ref, options)` | ローダー・進捗リング・オーブ・スケルトンシマーを描きます |
+| `useBead(ref, value, options)` | トグルや 1D トラックの水玉・メニスカスを描き，`value` の変化へ追従します |
+| `useWake(ref, options)` | ポインタへ追従する墨跡リボンまたはマグネットスポットを描きます |
+| `useBrim(ref, options)` | 角丸の外周に沿うフォーカスリングやホバー発光を描きます |
+| `usePlume(ref, isOpen, options)` | 吹き出し首・湧き出し分離のオーバーレイを描きます．`panel`/`anchor` に ref も渡せます |
+| `useBridge(ref, options)` | ステッパーやノード間を結ぶ毛管液橋を描きます．`steps`/`edges` に ref を渡せます |
+| `useSwell(ref, options)` | スクロール連動の波形区切り・メニスカス・マーブル・過引張り液面を描きます．`source` に ref も渡せます |
+| `useSplash(ref, options)` | クリックやドロップ吸引着水に反応する粘性飛沫を描きます |
 
 Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](docs/frameworks.md) を参照してください．
 
@@ -301,7 +481,7 @@ Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](d
 
 ## 構成
 
-表12：フォルダと役割
+表20：フォルダと役割
 
 | 場所 | 役割 |
 | --- | --- |
@@ -311,13 +491,21 @@ Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](d
 | `src/ripple` | 墨滴・波紋・塗りの有機的フィードバック |
 | `src/veil` | 4 辺からたわみ・せり出しを行う液体膜 |
 | `src/tide` | 勢力の境目を描く，液体の境界線 |
+| `src/swirl` | 回転ローダー・進捗リング・オーブ・スケルトンシマー |
+| `src/bead` | 1D トグルスイッチ・スライダー・メニスカス進捗バー |
+| `src/wake` | ポインタ追従の墨跡トレイル・マグネットスポット |
+| `src/brim` | 角丸外周のフォーカスリング・ホバー発光ボーダー |
+| `src/plume` | 吹き出し首・湧き出し分離のオーバーレイ |
+| `src/bridge` | ステッパー・ノード間の毛管液橋接続 |
+| `src/swell` | スクロール連動の波形区切り・メニスカス・マーブル・オーバースクロール |
+| `src/splash` | 粘性飛沫・花開き・Drag & Drop 吸引着水 |
 | `src/react` | React用のフック |
 | `demo` | 手元で操作できるデモ |
 | `bench` | 実際のChromeで負荷を測るページ |
 
 ## 開発用のコマンド
 
-表13：コマンド
+表21：コマンド
 
 | コマンド | 内容 |
 | --- | --- |
