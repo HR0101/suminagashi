@@ -35,6 +35,24 @@ export function reportTaskError(error: unknown): void {
   console.error(error);
 }
 
+/**
+ * 登録された関数を順に呼ぶ．
+ * 1つが例外を投げても報告だけにとどめ，残りの関数と，呼び出し元の動きを止めない．
+ */
+export function notifyListeners<T>(listeners: ReadonlySet<(value: T) => void>, value: T): void {
+  // 登録がない場合がほとんどなので，そのときは写しを作らない．
+  if (listeners.size === 0) {
+    return;
+  }
+  for (const listener of [...listeners]) {
+    try {
+      listener(value);
+    } catch (error) {
+      reportTaskError(error);
+    }
+  }
+}
+
 function handleVisibilityChange(): void {
   if (typeof document !== "undefined" && document.visibilityState === "visible") {
     lastTimestamp = readNow();

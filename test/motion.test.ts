@@ -320,3 +320,35 @@ test("scaleX / scaleY・ライフサイクルフック・AbortSignal・SpringVal
   assert.equal(values.at(-1), 100);
   stopDrive();
 });
+
+test("onUpdate の中で stop() を呼んでも settled() が解決し，次の動きの始まりも知らせる", async () => {
+  const { element } = createElement();
+  const motion = animate(element);
+  let startCount = 0;
+  motion.onStart(() => startCount++);
+  const unsubscribe = motion.onUpdate(() => motion.stop());
+  motion.to({ x: 100 });
+  const settled = motion.settled();
+  advanceFrame();
+  advanceFrame();
+  assert.equal(await settled, true);
+  assert.equal(countPendingFrames(), 0);
+
+  unsubscribe();
+  motion.to({ x: 200 });
+  assert.equal(startCount, 2);
+  runUntilIdle();
+});
+
+test("set の直後に stop() を呼んでも，新しい位置を登録先に知らせる", () => {
+  const { element } = createElement();
+  const motion = animate(element);
+  const positions: number[] = [];
+  motion.onUpdate(() => positions.push(motion.get("x")));
+  motion.set({ x: 300 });
+  motion.stop();
+  assert.deepEqual(positions, [300]);
+  // すでに知らせた位置で止め直しても，重ねては知らせない．
+  motion.stop();
+  assert.deepEqual(positions, [300]);
+});

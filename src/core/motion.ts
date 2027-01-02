@@ -1,6 +1,6 @@
 // 要素の位置，拡大率，回転，不透明度を，ばねでまとめて動かす．
 
-import { reportTaskError, startTask, stopTask, type FrameTask } from "./frameLoop.js";
+import { notifyListeners, startTask, stopTask, type FrameTask } from "./frameLoop.js";
 import { prefersReducedMotion } from "./motionPreference.js";
 import { toSpring, type Spring, type SpringConfig } from "./springSolver.js";
 import { SpringValue } from "./springValue.js";
@@ -150,7 +150,7 @@ export class Motion<E extends MotionElement = HTMLElement> {
     }
     this.#wake();
     if (!wasMoving) {
-      this.#notifyListeners(this.#startListeners);
+      notifyListeners(this.#startListeners, undefined);
     }
   }
 
@@ -212,10 +212,16 @@ export class Motion<E extends MotionElement = HTMLElement> {
     }
     if (!this.#isHeld) {
       this.#write();
+      const hasUnsentUpdate = this.#hasWoken;
+      this.#hasWoken = false;
       this.#isMoving = false;
       stopTask(this.#advance);
       this.#demote();
       this.#resolveSettled(true);
+      // set の直後に止めると次のフレームが来ないため，付いて動く液体などにはここで知らせる．
+      if (hasUnsentUpdate) {
+        notifyListeners(this.#updateListeners, 0);
+      }
     }
   }
 
@@ -298,26 +304,14 @@ export class Motion<E extends MotionElement = HTMLElement> {
     Object.assign(this.element.style, this.#originalStyle);
     motions.delete(this.element);
     this.#resolveSettled(false);
-    const updateListeners = [...this.#updateListeners];
+    const updateListeners = new Set(this.#updateListeners);
+    const disposeListeners = new Set(this.#disposeListeners);
     this.#updateListeners.clear();
-    for (const listener of updateListeners) {
-      try {
-        listener(0);
-      } catch (error) {
-        reportTaskError(error);
-      }
-    }
-    const disposeListeners = [...this.#disposeListeners];
     this.#disposeListeners.clear();
     this.#startListeners.clear();
     this.#completeListeners.clear();
-    for (const listener of disposeListeners) {
-      try {
-        listener();
-      } catch (error) {
-        reportTaskError(error);
-      }
-    }
+    notifyListeners(updateListeners, 0);
+    notifyListeners(disposeListeners, undefined);
   }
 
   readonly #advance: FrameTask = (deltaSeconds) => {
@@ -328,33 +322,25 @@ export class Motion<E extends MotionElement = HTMLElement> {
       }
       this.#write();
       this.#hasWoken = false;
-      for (const listener of [...this.#updateListeners]) {
-        try {
-          listener(deltaSeconds);
-        } catch (error) {
-          reportTaskError(error);
-        }
-      }
+      notifyListeners(this.#updateListeners, deltaSeconds);
     } finally {
-      // 通知を受けた側が新しい目標を渡した場合は，静止とみなさず次のフレームも続ける．
-      this.#isMoving = !this.#isDisposed && (isMoving || this.#hasWoken);
-      if (!this.#isMoving && !this.#isHeld && !this.#isDisposed) {
-        this.#clearAbortSignal();
-        this.#demote();
-        this.#resolveSettled(true);
-        this.#notifyListeners(this.#completeListeners);
+      // 通知を受けた側が stop や dispose を呼んだ場合は，後始末まで済んでいるため何もしない．
+      if (this.#isMoving) {
+        this.#finishFrame(isMoving);
       }
     }
     return this.#isMoving;
   };
 
-  #notifyListeners(listeners: Set<() => void>): void {
-    for (const listener of [...listeners]) {
-      try {
-        listener();
-      } catch (error) {
-        reportTaskError(error);
-      }
+  /** 次のフレームも続けるかどうかを決め，静止した場合は待っている側に知らせる． */
+  #finishFrame(isChannelMoving: boolean): void {
+    // 通知を受けた側が新しい目標を渡した場合は，静止とみなさず次のフレームも続ける．
+    this.#isMoving = isChannelMoving || this.#hasWoken;
+    if (!this.#isMoving && !this.#isHeld) {
+      this.#clearAbortSignal();
+      this.#demote();
+      this.#resolveSettled(true);
+      notifyListeners(this.#completeListeners, undefined);
     }
   }
 
