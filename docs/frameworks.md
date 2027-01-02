@@ -38,10 +38,10 @@ export function Stage() {
 - インタラクション／単体表現：`useFlow(containerRef, activeRef, options)`・`useRipple(ref, options)`・`useVeil(ref, progress, options)`・`useTide(ref, values, options)`
 - ローダー／入力／航跡／輪郭：`useSwirl(ref, options)`・`useBead(ref, value, options)`・`useWake(ref, options)`・`useBrim(ref, options)`・`useSplash(ref, options)`
 - 複合・要素間・スクロール連動：`usePlume(ref, isOpen, options)`（`panel`/`anchor` に ref 許容）・`useBridge(ref, options)`（`steps`/`edges` に ref 許容）・`useSwell(ref, options)`（`source` に ref 許容）
-- 墨の表現：`useBleed(ref, options)`・`useBlot(ref, options)`・`useCrest(ref, options)`・`useSeam(ref, options)`・`useWell(ref, options)`（`target` に ref 許容）・`useLens(ref, options)`・`useWeir(ref, options)`・`useDrip(ref, options)`
+- 墨の表現：`useBleed(ref, options)`（`target` に ref 許容）・`useBlot(ref, options)`・`useCrest(ref, options)`・`useSeam(ref, options)`・`useWell(ref, options)`（`target` に ref 許容）・`useLens(ref, options)`・`useWeir(ref, options)`・`useDrip(ref, options)`
 - 名前で選ぶ表現：`useLiquid(ref, design, options)`（`items` に ref の配列も許容）
 
-`usePlume` と `useBridge` は初回マウント時にそれぞれ `open`・`steps`/`step`/`edges` に応じて即座に配置され，以降の再レンダリングで値や対象要素が変わったときだけばねアニメーションで追従します．`useSwell` も `progress` の変更を検出して `to(progress)` へ滑らかに同期します．
+`usePlume` と `useBridge` は初回マウント時にそれぞれ `open`・`steps`/`step`/`edges` に応じて即座に配置され，以降の再レンダリングで値や対象要素が変わったときだけばねアニメーションで追従します．`useSwell` も `progress` の変更を検出して `to(progress)` へ滑らかに同期し，`source` の ref があとから決まったり替わったりしても，新しい対象に合わせます．
 
 墨の表現と `useLiquid` も，`progress`・`ratio`・`values` などの値が変わると続けて動きます．音量のように細かく変わる値を描く `useCrest` と，1回ごとに落とす `useDrip` は，再レンダリングを避けるため，戻り値の `current` から `setValues(values)` や `drop()` を呼んで動かします．
 
