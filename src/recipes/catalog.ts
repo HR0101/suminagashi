@@ -43,6 +43,8 @@ export interface LiquidRecipe {
   readonly pattern: LiquidPatternName;
   readonly style?: string | undefined;
   readonly interaction: LiquidInteraction;
+  /** 値を渡さないときに表す割合（0〜1）．省いた型は 0 から始まる． */
+  readonly initialLevel?: number | undefined;
   readonly source: LiquidCatalogSource;
 }
 
@@ -50,6 +52,7 @@ interface RecipeGroup {
   readonly pattern: LiquidPatternName;
   readonly style?: string | undefined;
   readonly interaction: LiquidInteraction;
+  readonly initialLevel?: number | undefined;
   readonly uilearn: readonly string[];
   readonly uisample: readonly string[];
 }
@@ -117,20 +120,34 @@ const RECIPE_GROUPS: readonly RecipeGroup[] = [
     interaction: "ambient",
     uilearn: [
       "spinner", "circular-progress", "indeterminate-progress", "loading-button",
-      "skeleton", "status-dot", "hotspot-beacon", "live-badge", "offline-indicator",
+      "status-dot", "hotspot-beacon", "live-badge", "offline-indicator",
       "security-shield-badge", "trust-badge",
     ],
     uisample: ["loader", "loop", "ambient"],
+  },
+  {
+    pattern: "swirl",
+    style: "shimmer",
+    interaction: "ambient",
+    uilearn: ["skeleton"],
+    uisample: [],
   },
   {
     pattern: "bead",
     style: "toggle",
     interaction: "toggle",
     uilearn: [
-      "toggle", "theme-toggle-switch", "checkbox", "checkbox-card", "range-slider",
+      "toggle", "theme-toggle-switch", "checkbox", "checkbox-card",
       "dual-slider", "number-stepper", "currency-stepper", "quantity-pill",
       "wheel-picker", "rotary-knob", "video-chapter-bar", "minimap-scroller",
     ],
+    uisample: [],
+  },
+  {
+    pattern: "bead",
+    style: "track",
+    interaction: "toggle",
+    uilearn: ["range-slider"],
     uisample: [],
   },
   {
@@ -211,12 +228,21 @@ const RECIPE_GROUPS: readonly RecipeGroup[] = [
     style: "marker",
     interaction: "hover",
     uilearn: [
-      "spoiler-blur", "scratch-card", "watermark", "kbd-shortcut", "code-block",
+      "scratch-card", "watermark", "kbd-shortcut", "code-block",
       "json-viewer", "read-receipt", "description-list", "data-table",
       "inline-editable-table", "pivot-table", "feature-matrix", "leaderboard",
       "contact-list",
     ],
     uisample: ["typography", "text"],
+  },
+  {
+    // 値を渡さなくても，隠れた状態から始める．
+    pattern: "bleed",
+    style: "redact",
+    interaction: "hover",
+    initialLevel: 1,
+    uilearn: ["spoiler-blur"],
+    uisample: [],
   },
   {
     pattern: "blot",
@@ -307,8 +333,15 @@ const RECIPE_GROUPS: readonly RecipeGroup[] = [
     pattern: "drip",
     style: "trace",
     interaction: "click",
-    uilearn: ["badge", "status-pill", "ribbon-badge", "countdown-badge"],
+    uilearn: ["status-pill", "ribbon-badge", "countdown-badge"],
     uisample: ["alerts"],
+  },
+  {
+    pattern: "drip",
+    style: "badge",
+    interaction: "click",
+    uilearn: ["badge"],
+    uisample: [],
   },
 ];
 
@@ -322,6 +355,7 @@ for (const group of RECIPE_GROUPS) {
       pattern: group.pattern,
       style: group.style,
       interaction: group.interaction,
+      initialLevel: group.initialLevel,
       source: "uilearn",
     };
     RECIPE_MAP.set(design, recipe);
@@ -333,6 +367,7 @@ for (const group of RECIPE_GROUPS) {
       pattern: group.pattern,
       style: group.style,
       interaction: group.interaction,
+      initialLevel: group.initialLevel,
       source: "uisample",
     };
     RECIPE_MAP.set(design, recipe);
