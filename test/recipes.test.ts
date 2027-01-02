@@ -9,12 +9,22 @@ import {
   listLiquidDesigns,
   type LiquidPatternName,
 } from "../src/recipes/index.js";
+import type { Bleed } from "../src/bleed/index.js";
+import type { Crest } from "../src/crest/index.js";
 import type { Drip } from "../src/drip/index.js";
+import type { Flow } from "../src/flow/index.js";
+import type { Lens } from "../src/lens/index.js";
 import type { Plume } from "../src/plume/index.js";
 import type { Tide } from "../src/tide/index.js";
+import type { Wake } from "../src/wake/index.js";
 import type { Weir } from "../src/weir/index.js";
 import type { Well } from "../src/well/index.js";
-import { advanceFrame, reportedErrors, runUntilIdle } from "./fakeBrowser.js";
+import {
+  advanceFrame,
+  countPendingFrames,
+  reportedErrors,
+  runUntilIdle,
+} from "./fakeBrowser.js";
 import { asElement, createMockElement, withDom, type MockElement } from "./_extendedDomMock.js";
 
 const UILEARN_COUNT = 300;
@@ -23,6 +33,13 @@ const UISAMPLE_COUNT = 23;
 const PATTERN_COUNT = 21;
 const OPERATIONS = ["click", "input", "focusin", "pointerdown", "pointerenter", "pointermove"];
 const ITEM_PATTERNS: readonly LiquidPatternName[] = ["fluid", "flow", "bridge", "lens"];
+
+/** 文書の中にある，横に並んだ項目を作る． */
+function createItems(count: number): HTMLElement[] {
+  return Array.from({ length: count }, () =>
+    asElement(Object.assign(createMockElement(20, 20), { isConnected: true })),
+  );
+}
 
 /** 開発者向けの警告を集める． */
 function collectWarnings(body: () => void): string[] {
@@ -253,5 +270,215 @@ test("照明の型は，項目があとから届いても，先に渡した番�
     liquid.update({ items: [...steps] });
     assert.equal(readWidth(), 20 + padding);
     liquid.dispose();
+  });
+});
+
+test("max が有限の数でなければ，既定の1を満杯とみなす", () => {
+  withDom(() => {
+    for (const max of [Number.POSITIVE_INFINITY, Number.NaN, 0, -5]) {
+      const element = asElement(createMockElement(280, 120));
+      const liquid = attachLiquid(element, "modal", { pattern: "crest", value: 1, max });
+      const { peak } = (liquid.instance as Crest).getSnapshot();
+      runUntilIdle();
+      assert.ok((liquid.instance as Crest).getSnapshot().peak > 0.9, `max ${max}: ${peak}`);
+      liquid.dispose();
+    }
+  });
+});
+
+test("選択の印は，範囲の外の番号では端の項目に，数値でない番号では選ばれている項目に合わせる", () => {
+  withDom(() => {
+    const items = createItems(3);
+    Object.assign(items[1]!, { matches: () => true });
+    const element = asElement(createMockElement(280, 120));
+    const liquid = attachLiquid(element, "tabs", { pattern: "flow", items, value: 99 });
+    const readIndex = (): number => items.indexOf((liquid.instance as Flow).activeElement!);
+    assert.equal(readIndex(), 2);
+    for (const [value, expected] of [[-1, 0], [1.6, 2], [Number.NaN, 1]] as const) {
+      liquid.update({ value });
+      assert.equal(readIndex(), expected, `value: ${value}`);
+    }
+    liquid.dispose();
+  });
+});
+
+test("values のあとに value だけを渡すと，その値に替わり，空の values では消える", () => {
+  withDom(() => {
+    const attach = (pattern: LiquidPatternName) =>
+      attachLiquid(asElement(createMockElement(280, 120)), "modal", { pattern, values: [1, 3] });
+    const weir = attach("weir");
+    const readWeir = (): readonly number[] => {
+      runUntilIdle();
+      return (weir.instance as Weir).getSnapshot().values;
+    };
+    for (const values of [[], [2, 4]]) {
+      weir.update({ values });
+      assert.equal(readWeir().length, values.length);
+      weir.update({ value: 0.5 });
+      assert.deepEqual(readWeir(), [0.5]);
+    }
+    // 両方を渡したときは，values が優先する．
+    weir.update({ value: 0.5, values: [] });
+    assert.deepEqual(readWeir(), []);
+    weir.dispose();
+
+    const tide = attach("tide");
+    tide.update({ values: [] });
+    tide.update({ value: 0.25 });
+    runUntilIdle();
+    assert.deepEqual((tide.instance as Tide).shares, [0.25, 0.75]);
+    tide.dispose();
+
+    const crest = attach("crest");
+    crest.update({ values: [] });
+    crest.update({ value: 1 });
+    runUntilIdle();
+    assert.ok((crest.instance as Crest).getSnapshot().peak > 0.9);
+    crest.dispose();
+  });
+});
+
+test("黒塗りは，ポインタを重ねている間だけ外れ，ほかの塗りは重ねている間だけ付く", () => {
+  withDom(() => {
+    const cases = [
+      { style: "redact", value: 1, hovered: 0, left: 1 },
+      { style: "redact", value: undefined, hovered: 0, left: 0 },
+      { style: "marker", value: undefined, hovered: 1, left: 0 },
+    ];
+    for (const { style, value, hovered, left } of cases) {
+      const element = createMockElement(280, 120);
+      const liquid = attachLiquid(asElement(element), "modal", { pattern: "bleed", style, value });
+      const readAfter = (type: string): number => {
+        element.emit(type);
+        runUntilIdle();
+        return (liquid.instance as Bleed).getSnapshot().progress;
+      };
+      assert.equal(readAfter("pointerenter"), hovered, `${style} ${value}`);
+      assert.equal(readAfter("pointerleave"), left, `${style} ${value}`);
+      liquid.dispose();
+    }
+  });
+});
+
+test("空の属性や空のセレクタは，省いたときと同じに扱う", () => {
+  withDom(() => {
+    const element = createDesignElement({
+      suminagashi: "kpi-stat-card",
+      suminagashiPattern: "",
+      suminagashiStyle: " ",
+      suminagashiFill: "",
+      suminagashiItems: "",
+      suminagashiValue: "",
+      suminagashiValues: "",
+      suminagashiMax: "",
+    });
+    element.querySelectorAll = (selector) => {
+      assert.notEqual(selector, "", "空のセレクタで探しています");
+      return [];
+    };
+    reportedErrors.length = 0;
+    const root = { querySelectorAll: () => [element] } as unknown as ParentNode;
+    const { attachments, dispose } = attachLiquidAll(root);
+    assert.deepEqual(reportedErrors, []);
+    assert.equal(attachments[0]!.pattern, "weir");
+    assert.deepEqual((attachments[0]!.instance as Weir).getSnapshot().values, []);
+    attachments[0]!.update({ items: "" });
+    dispose();
+  });
+});
+
+test("attachLiquidAll：画面のない環境では，探す範囲を省いても何もせずに終わる", () => {
+  assert.equal(typeof document, "undefined");
+  const { attachments, dispose } = attachLiquidAll();
+  assert.deepEqual(attachments, []);
+  dispose();
+});
+
+test("ドックは，項目がない間はポインタで動かず，点の数の上限を超えても位置がずれない", () => {
+  withDom(() => {
+    const element = createMockElement(280, 120);
+    let liquid!: ReturnType<typeof attachLiquid>;
+    collectWarnings(() => {
+      liquid = attachLiquid(asElement(element), "dock-magnifier");
+    });
+    const lens = liquid.instance as Lens;
+    runUntilIdle();
+    element.emit("pointermove", { clientX: 140, clientY: 60 });
+    assert.equal(countPendingFrames(), 0, "見えない点のためにループが動いています");
+
+    liquid.update({ items: createItems(100) });
+    element.emit("pointermove", { clientX: 280, clientY: 60 });
+    runUntilIdle();
+    const { count, focus } = lens.getSnapshot();
+    assert.equal(focus, count - 1, "右端にある点を拡大していません");
+    liquid.dispose();
+  });
+});
+
+test("値を省いた trigger は，データを変えずに1回だけ動かし，データがなければ何も動かさない", () => {
+  withDom(() => {
+    const attach = (pattern: LiquidPatternName, options: object = {}) =>
+      attachLiquid(asElement(createMockElement(280, 120)), "modal", { pattern, ...options });
+
+    const weir = attach("weir", { values: [1, 2, 4] });
+    const readWeir = (): readonly number[] => (weir.instance as Weir).getSnapshot().values;
+    weir.trigger();
+    for (let frame = 0; frame < 4; frame++) {
+      advanceFrame();
+    }
+    assert.ok(readWeir()[2]! < 0.97 && readWeir()[2]! > 0.5, `揺れ: ${readWeir()}`);
+    runUntilIdle();
+    assert.deepEqual(readWeir(), [0.25, 0.5, 1]);
+    weir.dispose();
+
+    const crest = attach("crest", { value: 1 });
+    const readPeak = (): number => (crest.instance as Crest).getSnapshot().peak;
+    runUntilIdle();
+    const peak = readPeak();
+    crest.trigger();
+    advanceFrame();
+    assert.ok(readPeak() < peak * 0.97 && readPeak() > 0, `揺れ: ${readPeak()} / ${peak}`);
+    runUntilIdle();
+    assert.equal(readPeak(), peak);
+    crest.dispose();
+
+    for (const pattern of ["weir", "tide"] as const) {
+      const empty = attach(pattern);
+      runUntilIdle();
+      empty.trigger();
+      assert.equal(countPendingFrames(), 0, `${pattern}: 見えないのに動いています`);
+      empty.dispose();
+    }
+
+    const wake = attach("wake");
+    wake.trigger();
+    advanceFrame();
+    advanceFrame();
+    assert.equal((wake.instance as Wake).isActive, true);
+    runUntilIdle();
+    assert.equal((wake.instance as Wake).isActive, false, "航跡が残っています");
+    for (const stop of [() => wake.clear(), () => wake.dispose()]) {
+      wake.trigger();
+      advanceFrame();
+      stop();
+      assert.equal(countPendingFrames(), 0, "止めたあとも動いています");
+    }
+  });
+});
+
+test("操作の受け取りに失敗したら，Canvasを残さずに原因を伝える", () => {
+  withDom(() => {
+    const element = createMockElement(280, 120);
+    const addEventListener = element.addEventListener;
+    element.addEventListener = (type, listener, options) => {
+      if (type === "click") {
+        throw new Error("受け取れません");
+      }
+      addEventListener(type, listener, options);
+    };
+    assert.throws(() => attachLiquid(asElement(element), "modal"), /受け取れません/);
+    assert.equal(element.children.length, 0);
+    assert.equal(element.listenerCount(), 0);
+    assert.equal(countPendingFrames(), 0);
   });
 });

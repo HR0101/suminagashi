@@ -7,7 +7,8 @@ import { createBlot, type Blot, type BlotStyle } from "../blot/index.js";
 import { createBridge, type Bridge } from "../bridge/index.js";
 import { createBrim, type Brim } from "../brim/index.js";
 import { clampFinite, toLocalPoint } from "../core/backdrop.js";
-import { reportTaskError } from "../core/frameLoop.js";
+import { reportTaskError, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
+import { prefersReducedMotion } from "../core/motionPreference.js";
 import { createCrest, type Crest, type CrestStyle } from "../crest/index.js";
 import { createDrip, type Drip, type DripStyle } from "../drip/index.js";
 import { createFlow, type Flow } from "../flow/index.js";
@@ -91,7 +92,7 @@ export interface LiquidAttachment {
   readonly instance: AnyLiquidInstance;
   /** 1回だけ動かす．value を渡すと，その値まで動かす．データを表す型では，省くと値を変えずに揺らす． */
   trigger(value?: number): void;
-  /** データや項目を変える．渡さなかった項目は今のまま残る． */
+  /** データや項目を変える．渡さなかった項目は今のまま残る．value だけを渡すと，前の values に替わる． */
   update(changes: LiquidChanges): void;
   /** trigger や操作による変化を取り消し，最後に渡したデータの状態に戻す． */
   clear(): void;
@@ -125,6 +126,8 @@ interface LiquidDriver {
   setItems?(items: readonly HTMLElement[], data: LiquidData): void;
   /** 操作と連動させる．パターン自身が操作を受け取る場合はない． */
   bind?(signal: AbortSignal): void;
+  /** つなぎ役が自分で進めている動きを止める． */
+  stop?(): void;
 }
 
 const DEFAULT_FILL = "rgba(20, 24, 28, 0.22)";
@@ -133,6 +136,8 @@ const HIDDEN = "transparent";
 // 境目からこの距離（px）までを，つかめる範囲とする．
 const SEAM_GRAB_RANGE = 24;
 const WELL_INSET = 0.15;
+/** 航跡が要素を横切るのにかける秒数． */
+const SWEEP_SECONDS = 0.45;
 const ITEM_PATTERNS: ReadonlySet<LiquidPatternName> = new Set(["fluid", "flow", "bridge", "lens"]);
 // 中に要素を置いても表示されないため，液体を描けない要素．
 const CHILDLESS_TAGS =
@@ -156,7 +161,7 @@ function toRatio({ value, max }: LiquidData): number | undefined {
 }
 
 function toMax(max: number | undefined): number {
-  return max !== undefined && max > 0 ? max : 1;
+  return max !== undefined && Number.isFinite(max) && max > 0 ? max : 1;
 }
 
 /** 今選ばれている項目の番号を，HTMLの状態から読む．見つからなければ -1 を返す． */
@@ -210,8 +215,10 @@ function driveFluid({ element, fill, items }: DriverContext): LiquidDriver {
 function driveFlow({ element, fill, items: firstItems, data }: DriverContext): LiquidDriver {
   const flow = createFlow(element, { fill });
   let items = firstItems;
-  const findItem = ({ value }: LiquidData): HTMLElement | undefined =>
-    items[value === undefined ? findSelectedIndex(items) : Math.round(value)];
+  const findItem = ({ value }: LiquidData): HTMLElement | undefined => {
+    const selected = findSelectedIndex(items);
+    return items[Math.round(clampFinite(value, 0, items.length - 1, selected))];
+  };
   flow.select(findItem(data) ?? null, { immediate: true });
   return {
     instance: flow,
@@ -288,6 +295,11 @@ function driveLens({ element, style, fill, items: firstItems, data }: DriverCont
   return {
     instance: lens,
     apply: show,
+    pulse() {
+      if (items.length > 0) {
+        lens.push();
+      }
+    },
     reset: show,
     setItems(nextItems, next) {
       items = nextItems;
@@ -298,7 +310,11 @@ function driveLens({ element, style, fill, items: firstItems, data }: DriverCont
       element.addEventListener(
         "pointermove",
         ({ clientX, clientY }) => {
-          const interval = element.clientWidth / (items.length + 1);
+          if (items.length === 0) {
+            return;
+          }
+          // 描く点の数には上限があるため，項目の数ではなく，実際の点の数から間隔を求める．
+          const interval = element.clientWidth / (lens.getSnapshot().count + 1);
           lens.setFocus(toLocalPoint(element, clientX, clientY).x / interval - 1);
         },
         { signal },
@@ -406,7 +422,12 @@ function driveTide({ element, givenFill, data }: DriverContext): LiquidDriver {
     }
   };
   show(data);
-  return { instance: tide, apply: show, pulse: () => tide.push(0), reset: show };
+  const pulse = (): void => {
+    if (isShown) {
+      tide.push(0);
+    }
+  };
+  return { instance: tide, apply: show, pulse, reset: show };
 }
 
 /** グラフ．データが渡されるまでは何も描かない． */
@@ -428,7 +449,7 @@ function driveWeir({ element, style, fill, data }: DriverContext): LiquidDriver 
     weir.configure({ maxValue });
     weir.setValues(values);
   };
-  return { instance: weir, apply: show, reset: show };
+  return { instance: weir, apply: show, pulse: () => weir.push(), reset: show };
 }
 
 function driveCrest({ element, style, fill, data }: DriverContext): LiquidDriver {
@@ -443,7 +464,7 @@ function driveCrest({ element, style, fill, data }: DriverContext): LiquidDriver
   if (hasData(data)) {
     show(data);
   }
-  return { instance: crest, apply: show, reset: show };
+  return { instance: crest, apply: show, pulse: () => crest.push(), reset: show };
 }
 
 /** スイッチやつまみ．中に入力欄があれば，その状態に合わせる． */
@@ -630,6 +651,43 @@ function driveDrip({ element, style, fill, data }: DriverContext): LiquidDriver 
   };
 }
 
+/** 航跡．操作がなくても1回だけ動かせるように，要素の中央を横切る跡を描く． */
+function driveWake({ element, style, fill, isBound }: DriverContext): LiquidDriver {
+  const wake = createWake(element, {
+    style: style as WakeStyle | undefined,
+    fill,
+    ...(!isBound && { trigger: "manual" }),
+  });
+  let elapsedSeconds = 0;
+  const sweep: FrameTask = (deltaSeconds) => {
+    elapsedSeconds += deltaSeconds;
+    const progress = elapsedSeconds / SWEEP_SECONDS;
+    if (progress >= 1) {
+      wake.leave();
+      return false;
+    }
+    const place = prefersReducedMotion() ? 0.5 : progress;
+    wake.move(
+      element.clientWidth * place + element.scrollLeft,
+      element.clientHeight / 2 + element.scrollTop,
+    );
+    return true;
+  };
+  const stop = (): void => stopTask(sweep);
+  return {
+    instance: wake,
+    pulse() {
+      elapsedSeconds = 0;
+      startTask(sweep);
+    },
+    reset() {
+      stop();
+      wake.clear();
+    },
+    stop,
+  };
+}
+
 function driveBleed(context: DriverContext): LiquidDriver {
   const { element, style, fill, givenFill, data } = context;
   const bleed = createBleed(element, {
@@ -639,10 +697,14 @@ function driveBleed(context: DriverContext): LiquidDriver {
     progress: toRatio(data),
   });
   const driver = driveLevel(bleed, context, (level) => bleed.setProgress(level));
+  // 黒塗りは，重ねている間だけ外す．ほかの塗りは，重ねている間だけ付ける．
+  const hoveredProgress = style === "redact" ? 0 : 1;
   return {
     ...driver,
     bind(signal) {
-      element.addEventListener("pointerenter", () => bleed.reveal(), { signal });
+      element.addEventListener("pointerenter", () => bleed.setProgress(hoveredProgress), {
+        signal,
+      });
       element.addEventListener("pointerleave", () => bleed.setProgress(driver.getLevel()), {
         signal,
       });
@@ -694,14 +756,7 @@ const DRIVERS: Readonly<Record<LiquidPatternName, (context: DriverContext) => Li
     });
     return { instance: splash, pulse: () => splash.burst(), reset: () => splash.clear() };
   },
-  wake({ element, style, fill, isBound }) {
-    const wake = createWake(element, {
-      style: style as WakeStyle | undefined,
-      fill,
-      ...(!isBound && { trigger: "manual" }),
-    });
-    return { instance: wake, reset: () => wake.clear() };
-  },
+  wake: driveWake,
   brim({ element, fill, isBound }) {
     const brim = createBrim(element, { fill, ...(!isBound && { trigger: "manual" }) });
     return {
@@ -726,10 +781,13 @@ function resolveItems(
   element: HTMLElement,
   items: AttachLiquidOptions["items"],
 ): readonly HTMLElement[] {
-  if (typeof items === "string") {
-    return [...element.querySelectorAll<HTMLElement>(items)];
+  // 空の文字列はセレクタとして使えないため，省いたときと同じに扱う．
+  if (!items) {
+    return [];
   }
-  return items ? Array.from(items) : [];
+  return Array.from(
+    typeof items === "string" ? element.querySelectorAll<HTMLElement>(items) : items,
+  );
 }
 
 /** 付けても見えない使い方を，開発中に気づけるように知らせる． */
@@ -782,8 +840,18 @@ export function attachLiquid(
     data,
   });
   const binding = new AbortController();
+  const release = (): void => {
+    binding.abort();
+    driver.stop?.();
+    driver.instance.dispose();
+  };
   if (isBound) {
-    driver.bind?.(binding.signal);
+    try {
+      driver.bind?.(binding.signal);
+    } catch (cause) {
+      release();
+      throw cause;
+    }
   }
   let isDisposed = false;
 
@@ -807,7 +875,9 @@ export function attachLiquid(
         return;
       }
       const hadData = hasData(data);
-      data = { ...data, ...changes };
+      // values は value より優先するため，残したままでは，あとから渡した value が無視される．
+      const isReplacingValues = changes.value !== undefined && !("values" in changes);
+      data = { ...data, ...(isReplacingValues && { values: undefined }), ...changes };
       if (nextItems !== undefined) {
         driver.setItems?.(resolveItems(element, nextItems), data);
       }
@@ -828,8 +898,7 @@ export function attachLiquid(
     dispose() {
       if (!isDisposed) {
         isDisposed = true;
-        binding.abort();
-        driver.instance.dispose();
+        release();
       }
     },
   };
@@ -843,9 +912,10 @@ function parseNumber(text: string, name: string): number {
   return value;
 }
 
-/** data-suminagashi-* 属性を，attachLiquid のオプションに直す． */
+/** data-suminagashi-* 属性を，attachLiquid のオプションに直す．空の属性は，省いたものとみなす． */
 function readAttributes({ dataset }: HTMLElement): AttachLiquidOptions {
-  const read = (name: string): string | undefined => dataset[`${DATA_PREFIX}${name}`];
+  const read = (name: string): string | undefined =>
+    dataset[`${DATA_PREFIX}${name}`]?.trim() || undefined;
   const readNumber = (name: "Value" | "Max"): number | undefined => {
     const text = read(name);
     return text === undefined ? undefined : parseNumber(text, name.toLowerCase());
@@ -867,13 +937,16 @@ function readAttributes({ dataset }: HTMLElement): AttachLiquidOptions {
 /**
  * `data-suminagashi="<デザインの名前>"` を持つ要素を探し，まとめて液体を付ける．
  * 1つが失敗しても，エラーとして報告したうえで残りの要素に付ける．
+ * root を省くとページ全体を探し，サーバー側のように画面のない環境では何もしない．
  */
-export function attachLiquidAll(root: ParentNode = document): {
+export function attachLiquidAll(
+  root: ParentNode | undefined = typeof document === "undefined" ? undefined : document,
+): {
   readonly attachments: readonly LiquidAttachment[];
   dispose(): void;
 } {
   const attachments: LiquidAttachment[] = [];
-  for (const element of root.querySelectorAll<HTMLElement>("[data-suminagashi]")) {
+  for (const element of root?.querySelectorAll<HTMLElement>("[data-suminagashi]") ?? []) {
     const design = element.dataset[DATA_PREFIX]?.trim();
     if (!design) {
       continue;
