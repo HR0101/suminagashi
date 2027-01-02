@@ -20,6 +20,14 @@ import { createSwirl, type SwirlStyle } from "../src/swirl/index.js";
 import { createTide } from "../src/tide/index.js";
 import { createVeil } from "../src/veil/index.js";
 import { createWake, type WakeStyle } from "../src/wake/index.js";
+import { createBleed } from "../src/bleed/index.js";
+import { createBlot } from "../src/blot/index.js";
+import { createCrest } from "../src/crest/index.js";
+import { attachLiquid } from "../src/recipes/index.js";
+import { createWell } from "../src/well/index.js";
+import { createLens } from "../src/lens/index.js";
+import { createWeir } from "../src/weir/index.js";
+import { createDrip } from "../src/drip/index.js";
 
 const DROP_SPRING: SpringConfig = { response: 0.5, dampingRatio: 0.7 };
 const MENU_SPRING: SpringConfig = { response: 0.46, dampingRatio: 0.68 };
@@ -598,3 +606,80 @@ splashAttractButton.addEventListener("pointercancel", () => {
   }
 });
 splashAttractButton.addEventListener("click", (event) => event.stopPropagation());
+
+// Bleed：文章の滲み
+const bleed = createBleed(getElement("bleedBox"), {
+  target: getElement("bleedText"),
+  style: "marker",
+});
+getElement("bleedReveal").addEventListener("click", () => bleed.reveal());
+getElement("bleedClear").addEventListener("click", () => bleed.clear());
+const bleedRedact = getElement("bleedRedact");
+bleedRedact.addEventListener("click", () => {
+  const isRedacted = bleedRedact.getAttribute("aria-pressed") !== "true";
+  bleedRedact.setAttribute("aria-pressed", String(isRedacted));
+  bleed.configure({ style: isRedacted ? "redact" : "marker" });
+  bleed.reveal();
+});
+
+// Blot：覆う墨
+const blotBox = getElement("blotBox");
+const blot = createBlot(blotBox);
+blotBox.addEventListener("click", ({ offsetX, offsetY }) => {
+  const origin = { x: offsetX / blotBox.offsetWidth, y: offsetY / blotBox.offsetHeight };
+  if (blot.getSnapshot().progress < 0.5) {
+    blot.spread(origin);
+  } else {
+    blot.retract(origin);
+  }
+});
+getElement("blotSpread").addEventListener("click", () => blot.spread({ x: 0.28, y: 0.42 }));
+getElement("blotRetract").addEventListener("click", () => blot.retract());
+
+// Crest：波形
+const crest = createCrest(getElement("crestBox"), { style: "bars", fill: "#1f4b73", bands: 20 });
+getElement("crestPulse").addEventListener("click", () => {
+  crest.setValues([0.2, 0.52, 0.86, 0.64, 0.92, 0.72, 0.42, 0.3]);
+});
+getElement("crestClear").addEventListener("click", () => crest.clear());
+
+// Seam：たわむ境目．つかんで引く操作は，recipes の連動を使う．
+const seam = attachLiquid(getElement("seamBox"), "split-pane", { value: 0.5, fill: "#14181c" });
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-seam-ratio]")) {
+  button.addEventListener("click", () =>
+    seam.update({ value: Number(button.dataset["seamRatio"]) }),
+  );
+}
+
+// Well：注目させる照明
+const well = createWell(getElement("wellBox"), { style: "spotlight", fill: "rgba(20, 24, 28, 0.5)" });
+const wellTargetA = getElement("wellTargetA");
+const wellTargetB = getElement("wellTargetB");
+wellTargetA.addEventListener("click", () => well.focusElement(wellTargetA));
+wellTargetB.addEventListener("click", () => well.focusElement(wellTargetB));
+getElement("wellClear").addEventListener("click", () => well.clear());
+
+// Lens：位置を示す点
+const lens = createLens(getElement("lensBox"), { style: "worm", count: 5, fill: "#14181c" });
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-lens-index]")) {
+  button.addEventListener("click", () => lens.setActive(Number(button.dataset["lensIndex"])));
+}
+
+// Weir：小さなグラフ
+const weir = createWeir(getElement("weirBox"), {
+  style: "bars",
+  fill: "#1f4b73",
+  values: [24, 58, 42, 76, 61],
+  maxValue: 100,
+});
+getElement("weirPresetA").addEventListener("click", () => weir.setValues([24, 58, 42, 76, 61]));
+getElement("weirPresetB").addEventListener("click", () => weir.setValues([82, 34, 91, 48, 70]));
+
+// Drip：雫
+const drip = createDrip(getElement("dripBox"), { style: "badge", fill: "#c73e2b" });
+let dripTypingActive = false;
+getElement("dripDrop").addEventListener("click", () => drip.drop(0.25 + Math.random() * 0.5));
+getElement("dripTyping").addEventListener("click", () => {
+  dripTypingActive = !dripTypingActive;
+  drip.setTyping(dripTypingActive);
+});

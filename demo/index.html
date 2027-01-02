@@ -550,6 +550,85 @@
           <button class="tile-btn" data-splash-style="bloom" aria-pressed="false" type="button">bloom</button>
         </div>
       </div>
+      <div class="tile">
+        <h2>Bleed（文章の滲み）</h2>
+        <small>文章の行に沿って，先頭から順に墨が滲みます．黒塗りだけは文字の手前に描きます．</small>
+        <div class="tile-surface" id="bleedBox" style="padding: 14px; text-align: left;">
+          <span id="bleedText">和紙に墨が滲むように，折り返した文章も行ごとに強調します．</span>
+        </div>
+        <div class="tile-controls">
+          <button class="tile-btn" id="bleedReveal" type="button">滲ませる</button>
+          <button class="tile-btn" id="bleedClear" type="button">引く</button>
+          <button class="tile-btn" id="bleedRedact" type="button" aria-pressed="false">黒塗り</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Blot（覆う墨）</h2>
+        <small>押した位置から墨が広がり，中身を隅まで覆います．もう一度押すと縮みます．</small>
+        <div class="tile-surface" id="blotBox">ここを押す</div>
+        <div class="tile-controls">
+          <button class="tile-btn" id="blotSpread" type="button">広げる</button>
+          <button class="tile-btn" id="blotRetract" type="button">戻す</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Crest（波形）</h2>
+        <small>渡した値の列を，上がるときは速く，下がるときはゆっくり描きます．</small>
+        <div class="tile-surface" id="crestBox"></div>
+        <div class="tile-controls">
+          <button class="tile-btn" id="crestPulse" type="button">波形入力</button>
+          <button class="tile-btn" id="crestClear" type="button">無音</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Seam（たわむ境目）</h2>
+        <small>境目の近くをつかんで左右に引くとたわみ，離すと戻ります．</small>
+        <div class="tile-surface" id="seamBox"></div>
+        <div class="tile-controls">
+          <button class="tile-btn" data-seam-ratio="0.3" type="button">30%</button>
+          <button class="tile-btn" data-seam-ratio="0.5" type="button">50%</button>
+          <button class="tile-btn" data-seam-ratio="0.72" type="button">72%</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Well（注目させる照明）</h2>
+        <small>押したボタンだけを残して，周りを暗くします．</small>
+        <div class="tile-surface" id="wellBox" style="display:flex;gap:12px;align-items:center;justify-content:center;">
+          <button class="tile-btn" id="wellTargetA" type="button">対象A</button>
+          <button class="tile-btn" id="wellTargetB" type="button">対象B</button>
+        </div>
+        <div class="tile-controls">
+          <button class="tile-btn" id="wellClear" type="button">解除</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Lens（位置を示す点）</h2>
+        <small>選ばれた位置へ，印が伸びながら移ります．</small>
+        <div class="tile-surface" id="lensBox"></div>
+        <div class="tile-controls">
+          <button class="tile-btn" data-lens-index="0" type="button">1</button>
+          <button class="tile-btn" data-lens-index="2" type="button">3</button>
+          <button class="tile-btn" data-lens-index="4" type="button">5</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Weir（小さなグラフ）</h2>
+        <small>値が変わると高さが動きます．動く途中でも，最大値を超えて描くことはありません．</small>
+        <div class="tile-surface" id="weirBox"></div>
+        <div class="tile-controls">
+          <button class="tile-btn" id="weirPresetA" type="button">系列A</button>
+          <button class="tile-btn" id="weirPresetB" type="button">系列B</button>
+        </div>
+      </div>
+      <div class="tile">
+        <h2>Drip（雫）</h2>
+        <small>上端の水滴からちぎれて落ち，滲んで消えます．</small>
+        <div class="tile-surface" id="dripBox"></div>
+        <div class="tile-controls">
+          <button class="tile-btn" id="dripDrop" type="button">落とす</button>
+          <button class="tile-btn" id="dripTyping" type="button">入力中の点</button>
+        </div>
+      </div>
     </section>
     <script type="module" src="./main.js"></script>
   </body>

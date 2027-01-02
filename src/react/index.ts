@@ -1,5 +1,5 @@
 "use client";
-// コア，融合，境界線を React から使うための薄いフック．
+// すべての液体パターンを React から使うための薄いフック．
 // 動きは要素に直接書き込むため，アニメーション中に再レンダリングは起こらない．
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -31,6 +31,20 @@ import { createSwirl, type Swirl, type SwirlOptions } from "../swirl/swirl.js";
 import { createTide, type Tide, type TideOptions } from "../tide/tide.js";
 import { createVeil, type Veil, type VeilOptions } from "../veil/veil.js";
 import { createWake, type Wake, type WakeOptions } from "../wake/wake.js";
+import { createBleed, type Bleed, type BleedOptions } from "../bleed/bleed.js";
+import { createBlot, type Blot, type BlotOptions } from "../blot/blot.js";
+import { createCrest, type Crest, type CrestOptions } from "../crest/crest.js";
+import { createSeam, type Seam, type SeamOptions } from "../seam/seam.js";
+import { createWell, type Well, type WellOptions } from "../well/well.js";
+import { createLens, type Lens, type LensOptions } from "../lens/lens.js";
+import { createWeir, type Weir, type WeirOptions } from "../weir/weir.js";
+import { createDrip, type Drip, type DripOptions } from "../drip/drip.js";
+import {
+  attachLiquid,
+  type AttachLiquidOptions,
+  type LiquidAttachment,
+  type LiquidChanges,
+} from "../recipes/attach.js";
 
 type ElementRef = RefObject<HTMLElement | null>;
 
@@ -70,26 +84,39 @@ export interface SwellHookOptions extends Omit<SwellOptions, "source"> {
   source?: SwellSource | ElementRef | undefined;
 }
 
+export interface WellHookOptions extends WellOptions {
+  /** open が true の間，注目させる要素またはその ref．省くと全体を覆う． */
+  target?: HTMLElement | ElementRef | null | undefined;
+}
+
+export interface LiquidHookOptions extends Omit<AttachLiquidOptions, "items"> {
+  /** 対象となる項目．要素または ref の配列か，要素の中を探すCSSセレクタで渡す． */
+  items?: string | readonly (HTMLElement | ElementRef)[] | undefined;
+}
+
 // サーバー側では要素がなく，useLayoutEffect が警告を出す版もあるため，何もしない useEffect に替える．
 const useBrowserLayoutEffect = typeof document === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * ref が指す要素ごとに1回だけ attach を呼び，要素が替わるか画面から消えたら後始末をする．
- * 再レンダリングでは作り直さない．
+ * 再レンダリングでは，identity が変わらない限り作り直さない．
  */
 function useAttachment<Handle extends { dispose(): void }>(
   ref: ElementRef,
   attach: (element: HTMLElement) => Handle,
+  identity = "",
 ): RefObject<Handle | null> {
   const attachedElement = useRef<HTMLElement | null>(null);
+  const attachedIdentity = useRef(identity);
   const handle = useRef<Handle | null>(null);
 
   useBrowserLayoutEffect(() => {
     const element = ref.current;
-    if (element !== attachedElement.current) {
+    if (element !== attachedElement.current || identity !== attachedIdentity.current) {
       handle.current?.dispose();
       handle.current = element && attach(element);
       attachedElement.current = element;
+      attachedIdentity.current = identity;
     }
   });
   useBrowserLayoutEffect(
@@ -662,8 +689,8 @@ export function usePlume(
   return plume;
 }
 
-function resolveElement(target: HTMLElement | ElementRef): HTMLElement | null {
-  return isRef(target) ? target.current : target;
+function resolveElement(target: HTMLElement | ElementRef | null | undefined): HTMLElement | null {
+  return isRef(target) ? target.current : (target ?? null);
 }
 
 function resolveBridgeSteps(
@@ -918,4 +945,226 @@ export function useSplash(
     splash.current?.configure(resolved);
   });
   return splash;
+}
+
+/**
+ * useAttachment に加えて，再レンダリングのたびに update を呼ぶ．
+ * previous は前回の options で，付けた直後は今の options と同じになる．
+ */
+function useConfigured<Handle extends { dispose(): void }, Options>(
+  ref: ElementRef,
+  options: Options,
+  attach: (element: HTMLElement) => Handle,
+  update: (handle: Handle, previous: Options) => void,
+): RefObject<Handle | null> {
+  const previous = useRef(options);
+  const handle = useAttachment(ref, (element) => {
+    previous.current = options;
+    return attach(element);
+  });
+
+  useBrowserLayoutEffect(() => {
+    if (handle.current) {
+      update(handle.current, previous.current);
+    }
+    previous.current = options;
+  });
+  return handle;
+}
+
+/** 配列は再レンダリングのたびに新しくなるため，中身で比べる． */
+function isSameList(
+  first: readonly unknown[] | undefined,
+  second: readonly unknown[] | undefined,
+): boolean {
+  return (
+    first === second ||
+    (first?.length === second?.length &&
+      (first?.every((item, index) => Object.is(item, second?.[index])) ?? false))
+  );
+}
+
+/** ref が指す要素の文章の行に沿って，ハイライト・下線・打ち消し・黒塗りを描く． */
+export function useBleed(ref: ElementRef, options: BleedOptions = {}): RefObject<Bleed | null> {
+  const { progress } = options;
+  return useConfigured(
+    ref,
+    options,
+    (element) => createBleed(element, options),
+    (bleed, previous) => {
+      bleed.configure(options);
+      if (progress !== undefined && progress !== previous.progress) {
+        bleed.setProgress(progress);
+      }
+    },
+  );
+}
+
+/** ref が指す要素を，指定した位置から広がる墨で覆う・現す． */
+export function useBlot(ref: ElementRef, options: BlotOptions = {}): RefObject<Blot | null> {
+  const { origin, progress, ...look } = options;
+  return useConfigured(
+    ref,
+    options,
+    (element) => createBlot(element, options),
+    (blot, previous) => {
+      blot.configure(look);
+      // spread などで変えた起点を，再レンダリングで戻さない．
+      if (origin && (origin.x !== previous.origin?.x || origin.y !== previous.origin.y)) {
+        blot.setOrigin(origin);
+      }
+      if (progress !== undefined && progress !== previous.progress) {
+        blot.setProgress(progress);
+      }
+    },
+  );
+}
+
+/** ref が指す要素の背面に，値の列を波形や棒で描く．値は，戻り値の setValues か setLevel で渡す． */
+export function useCrest(ref: ElementRef, options: CrestOptions = {}): RefObject<Crest | null> {
+  return useConfigured(
+    ref,
+    options,
+    (element) => createCrest(element, options),
+    (crest) => crest.configure(options),
+  );
+}
+
+/** ref が指す要素の背面に，引くとたわむ境目を描く． */
+export function useSeam(ref: ElementRef, options: SeamOptions = {}): RefObject<Seam | null> {
+  const { ratio } = options;
+  return useConfigured(
+    ref,
+    options,
+    (element) => createSeam(element, options),
+    (seam, previous) => {
+      seam.configure(options);
+      if (ratio !== undefined && ratio !== previous.ratio) {
+        seam.setRatio(ratio);
+      }
+    },
+  );
+}
+
+/** ref が指す要素に，target の周りを残して暗くする照明や，target の後ろの窪みを描く． */
+export function useWell(
+  ref: ElementRef,
+  { target, open, ...look }: WellHookOptions = {},
+): RefObject<Well | null> {
+  /** いま注目している要素．要素を指定せずに開いていれば null，閉じていれば undefined． */
+  const shown = useRef<HTMLElement | null>(undefined);
+  return useConfigured(
+    ref,
+    look,
+    (element) => {
+      const isOpenWithoutTarget = open === true && resolveElement(target) === null;
+      shown.current = isOpenWithoutTarget ? null : undefined;
+      return createWell(element, { ...look, open: isOpenWithoutTarget });
+    },
+    (well) => {
+      well.configure(look);
+      const wanted = open ? resolveElement(target) : undefined;
+      // open を省いた場合は，戻り値の focusElement などで動かす．
+      if (open === undefined || wanted === shown.current) {
+        return;
+      }
+      shown.current = wanted;
+      if (wanted === undefined) {
+        well.clear();
+      } else if (wanted === null) {
+        well.open();
+      } else {
+        well.focusElement(wanted);
+      }
+    },
+  );
+}
+
+/** ref が指す要素の背面に，ページの位置やドックの拡大を表す点を描く． */
+export function useLens(ref: ElementRef, options: LensOptions = {}): RefObject<Lens | null> {
+  const { activeIndex } = options;
+  return useConfigured(
+    ref,
+    options,
+    (element) => createLens(element, options),
+    (lens, previous) => {
+      lens.configure(options);
+      if (activeIndex !== undefined && activeIndex !== previous.activeIndex) {
+        lens.setActive(activeIndex);
+      }
+    },
+  );
+}
+
+/** ref が指す要素の背面に，数値の列を液面の高さで表すグラフを描く． */
+export function useWeir(ref: ElementRef, options: WeirOptions = {}): RefObject<Weir | null> {
+  const { values = [] } = options;
+  return useConfigured(
+    ref,
+    options,
+    (element) => createWeir(element, options),
+    (weir, previous) => {
+      weir.configure(options);
+      if (!isSameList(values, previous.values ?? [])) {
+        weir.setValues(values);
+      }
+    },
+  );
+}
+
+/** ref が指す要素の背面に，落ちる雫や，入力中を示す点を描く． */
+export function useDrip(ref: ElementRef, options: DripOptions = {}): RefObject<Drip | null> {
+  return useConfigured(
+    ref,
+    options,
+    (element) => createDrip(element, options),
+    (drip) => drip.configure(options),
+  );
+}
+
+/**
+ * UIデザインの名前に合う液体を，ref が指す要素に付ける．
+ * value，values，max，items が変わると続けて動き，それ以外が変わると付け直す．
+ */
+export function useLiquid(
+  ref: ElementRef,
+  design: string,
+  options: LiquidHookOptions = {},
+): RefObject<LiquidAttachment | null> {
+  const { items, value, values, max, ...look } = options;
+  const { pattern, style, fill, autoBind } = look;
+  const applied = useRef<LiquidChanges & { items?: readonly HTMLElement[] }>({});
+  /** セレクタは，同じ文字列でも見つかる要素が変わるため，そのつど探し直す． */
+  const readItems = (element: HTMLElement): readonly HTMLElement[] =>
+    typeof items === "string"
+      ? [...element.querySelectorAll<HTMLElement>(items)]
+      : (items ?? []).flatMap((item) => resolveElement(item) ?? []);
+
+  const liquid = useAttachment(
+    ref,
+    (element) => {
+      applied.current = { items: readItems(element), value, values, max };
+      return attachLiquid(element, design, { ...look, ...applied.current });
+    },
+    JSON.stringify([design, pattern, style, fill, autoBind]),
+  );
+
+  useBrowserLayoutEffect(() => {
+    if (!ref.current || !liquid.current) {
+      return;
+    }
+    const previous = applied.current;
+    const nextItems = readItems(ref.current);
+    applied.current = { items: nextItems, value, values, max };
+    const isDataChanged =
+      value !== previous.value || max !== previous.max || !isSameList(values, previous.values);
+    const isItemsChanged = !isSameList(nextItems, previous.items);
+    if (isDataChanged || isItemsChanged) {
+      liquid.current.update({
+        ...(isDataChanged && { value, values, max }),
+        ...(isItemsChanged && { items: nextItems }),
+      });
+    }
+  });
+  return liquid;
 }

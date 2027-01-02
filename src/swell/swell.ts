@@ -982,11 +982,15 @@ export class Swell {
 
   /**
    * 自分自身がスクロールする要素では，Canvasも中身と一緒に流れるため，見えている範囲へ戻す．
-   * 何も描いていない間はずらさず，Canvasがスクロールできる長さを伸ばすのを防ぐ．
+   * overscroll で何も描いていない間はずらさず，Canvasがスクロールできる長さを伸ばすのを防ぐ．
    */
   #pinCanvas(): void {
-    const scrollsWithContent = this.#style === "overscroll" && this.#source === this.#container;
-    const isShown = this.#isPulling || !this.#overscroll.isAtRest() || this.#hasActiveWave();
+    const scrollsWithContent = this.#source === this.#container;
+    const isShown =
+      this.#style !== "overscroll" ||
+      this.#isPulling ||
+      !this.#overscroll.isAtRest() ||
+      this.#hasActiveWave();
     let transform = "";
     if (scrollsWithContent && isShown) {
       const { scrollLeft, scrollTop, scrollWidth, scrollHeight, clientWidth, clientHeight } =
@@ -1038,6 +1042,7 @@ export class Swell {
     if (this.#isDisposed || !this.#source) {
       return;
     }
+    this.#pinCanvas();
     const metrics = readScrollMetrics(this.#source, this.#axis);
     if (!metrics) {
       return;
