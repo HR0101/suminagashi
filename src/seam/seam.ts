@@ -1,7 +1,7 @@
 // 2つの領域の境目を，引くとたわみ，離すと戻る線として描く．領域そのものの大きさは変えない．
 
-import { InkStage, clampFinite } from "../core/backdrop.js";
-import { DEFAULT_SPRING, type SpringConfig } from "../core/springSolver.js";
+import { InkStage, clampFinite, mergeOptions } from "../core/backdrop.js";
+import { toSpring, type SpringConfig } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
 
 /** Seamの描画スタイル． */
@@ -71,6 +71,7 @@ export class Seam {
   readonly #ratio: SpringValue;
   readonly #deflection: SpringValue;
   readonly #focus: SpringValue;
+  #options: SeamOptions = {};
   #axis: SeamAxis = "x";
   #style: SeamStyle = "bow";
   #fill = DEFAULT_FILL;
@@ -82,8 +83,8 @@ export class Seam {
 
   constructor(container: HTMLElement, options: SeamOptions = {}) {
     this.#applyLook(options);
-    const spring = { ...DEFAULT_SPRING, ...options.spring };
-    const ratio = clampFinite(options.ratio ?? DEFAULT_RATIO, MIN_RATIO, MAX_RATIO, DEFAULT_RATIO);
+    const spring = toSpring(options.spring ?? {});
+    const ratio = clampFinite(options.ratio, MIN_RATIO, MAX_RATIO, DEFAULT_RATIO);
     this.#ratio = new SpringValue(ratio, { ...spring, ...RATIO_REST });
     this.#deflection = new SpringValue(0, { ...spring, ...DEFLECTION_REST });
     this.#focus = new SpringValue(0.5, { ...spring, ...RATIO_REST });
@@ -99,6 +100,9 @@ export class Seam {
 
   /** 境目の位置（0.05〜0.95）を変える．focus は，線の上で最もたわむ位置（0〜1）． */
   setRatio(ratio: number, focus = 0.5): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#ratio.target = clampFinite(ratio, MIN_RATIO, MAX_RATIO, this.#ratio.target);
     if (!this.#isHeld) {
       this.#focus.target = clampFinite(focus, 0, 1, 0.5);
@@ -108,6 +112,9 @@ export class Seam {
 
   /** 境目を引いてたわませる（px）．release を呼ぶまで，たわんだまま保つ． */
   pull(deflectionPx: number, focus = 0.5): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#isHeld = true;
     this.#deflection.target = this.#limitDeflection(deflectionPx);
     this.#focus.target = clampFinite(focus, 0, 1, 0.5);
@@ -116,6 +123,9 @@ export class Seam {
 
   /** 引くのをやめ，弾みながら真っすぐに戻す． */
   release(): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#isHeld = false;
     this.#deflection.target = 0;
     this.#stage.update();
@@ -123,19 +133,26 @@ export class Seam {
 
   /** 境目を軽くはじいて震わせる．位置は変わらない． */
   push(strength = 1, focus = 0.5): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#deflection.velocity += PUSH_SPEED * clampFinite(strength, -4, 4, 1);
     this.#focus.target = clampFinite(focus, 0, 1, 0.5);
     this.#stage.update();
   }
 
-  /** 見た目の設定を変える．省いた項目は今の値のまま残る． */
+  /** 見た目の設定を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
   configure(options: Omit<SeamOptions, "ratio">): void {
-    this.#applyLook(options);
-    if (options.spring) {
-      for (const spring of [this.#ratio, this.#deflection, this.#focus]) {
-        spring.setSpring(options.spring);
-      }
+    if (this.#stage.isDisposed) {
+      return;
     }
+    this.#applyLook(options);
+    const spring = toSpring(this.#options.spring ?? {});
+    for (const value of [this.#ratio, this.#deflection, this.#focus]) {
+      value.setSpring(spring);
+    }
+    // 引いている間に上限が下がったときは，その上限まで戻す．
+    this.#deflection.target = this.#limitDeflection(this.#deflection.target);
     this.#stage.update();
   }
 
@@ -153,18 +170,15 @@ export class Seam {
     this.#stage.dispose();
   }
 
-  #applyLook({ axis, style, fill, thickness, maxDeflection, spread }: SeamOptions): void {
-    this.#axis = axis ?? this.#axis;
-    this.#style = style ?? this.#style;
-    this.#fill = fill ?? this.#fill;
-    this.#thickness = clampFinite(thickness ?? this.#thickness, 1, 16, this.#thickness);
-    this.#maxDeflection = clampFinite(
-      maxDeflection ?? this.#maxDeflection,
-      0,
-      120,
-      this.#maxDeflection,
-    );
-    this.#spread = clampFinite(spread ?? this.#spread, 0.08, 0.6, this.#spread);
+  #applyLook(changes: SeamOptions): void {
+    this.#options = mergeOptions(this.#options, changes);
+    const { axis, style, fill, thickness, maxDeflection, spread } = this.#options;
+    this.#axis = axis ?? "x";
+    this.#style = style ?? "bow";
+    this.#fill = fill ?? DEFAULT_FILL;
+    this.#thickness = clampFinite(thickness, 1, 16, DEFAULT_THICKNESS);
+    this.#maxDeflection = clampFinite(maxDeflection, 0, 120, DEFAULT_MAX_DEFLECTION);
+    this.#spread = clampFinite(spread, 0.08, 0.6, DEFAULT_SPREAD);
   }
 
   #limitDeflection(value: number): number {
@@ -174,7 +188,8 @@ export class Seam {
   #settle(): void {
     this.#ratio.jumpTo(this.#ratio.target);
     this.#focus.jumpTo(this.#focus.target);
-    this.#deflection.jumpTo(0);
+    // 引いている間のたわみは，動きではなく利用者が決めた形なので残す．
+    this.#deflection.jumpTo(this.#isHeld ? this.#deflection.target : 0);
   }
 
   #step(deltaSeconds: number): boolean {

@@ -1,7 +1,7 @@
 // 指定した位置から墨が広がり，要素を覆う・現す遷移や，墨の染みを描く．
 
-import { InkStage, clampFinite, type CanvasLayer } from "../core/backdrop.js";
-import { DEFAULT_SPRING, type SpringConfig } from "../core/springSolver.js";
+import { InkStage, clampFinite, mergeOptions, type CanvasLayer } from "../core/backdrop.js";
+import { toSpring, type SpringConfig } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
 
 /** Blotの描画スタイル． */
@@ -53,37 +53,33 @@ const COVER_MARGIN = 1.02;
 
 /** 起点から最も遠い隅までの距離． */
 export function computeCoverRadius(width: number, height: number, origin: BlotOrigin): number {
-  if (width <= 0 || height <= 0) {
+  if (!(width > 0 && height > 0 && Number.isFinite(width + height))) {
     return 0;
   }
   const { x, y } = toOrigin(origin);
   return Math.hypot(Math.max(x, 1 - x) * width, Math.max(y, 1 - y) * height);
 }
 
-function toOrigin({ x, y }: BlotOrigin): BlotOrigin {
-  return { x: clampFinite(x, 0, 1, CENTER), y: clampFinite(y, 0, 1, CENTER) };
+/** 位置を要素の中に収める．省いた場合は中央にする． */
+function toOrigin(origin?: BlotOrigin): BlotOrigin {
+  return { x: clampFinite(origin?.x, 0, 1, CENTER), y: clampFinite(origin?.y, 0, 1, CENTER) };
 }
 
 /** 指定した位置から墨が広がる表現． */
 export class Blot {
   readonly #stage: InkStage;
   readonly #progress: SpringValue;
-  #style: BlotStyle;
-  #fill: string;
-  #isReveal: boolean;
-  #layer: CanvasLayer | undefined;
+  #options: BlotOptions = {};
+  #style: BlotStyle = "bleed";
+  #fill = DEFAULT_FILL;
+  #isReveal = false;
   #origin: BlotOrigin;
-  #irregularity: number;
+  #irregularity = DEFAULT_IRREGULARITY;
 
   constructor(container: HTMLElement, options: BlotOptions = {}) {
-    this.#style = options.style ?? "bleed";
-    this.#fill = options.fill ?? DEFAULT_FILL;
-    this.#isReveal = options.reveal ?? false;
-    this.#layer = options.layer;
-    this.#origin = toOrigin(options.origin ?? { x: CENTER, y: CENTER });
-    this.#irregularity = toIrregularity(options.irregularity);
-    this.#progress = new SpringValue(clampFinite(options.progress ?? 0, 0, 1, 0), {
-      ...DEFAULT_SPRING,
+    this.#applyLook(options);
+    this.#origin = toOrigin(options.origin);
+    this.#progress = new SpringValue(clampFinite(options.progress, 0, 1, 0), {
       ...options.spring,
       ...PROGRESS_REST,
     });
@@ -102,39 +98,50 @@ export class Blot {
 
   /** 墨を広げる．origin を渡すと，その位置から広がる． */
   spread(origin: BlotOrigin = this.#origin): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#origin = toOrigin(origin);
     this.setProgress(1);
   }
 
   /** 墨を縮める．origin を渡すと，その位置へ縮む． */
   retract(origin: BlotOrigin = this.#origin): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#origin = toOrigin(origin);
     this.setProgress(0);
   }
 
   /** 進捗（0〜1）を変える． */
   setProgress(progress: number): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#progress.target = clampFinite(progress, 0, 1, 0);
     this.#stage.update();
   }
 
   /** 広がり始める位置を変える． */
   setOrigin(origin: BlotOrigin): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#origin = toOrigin(origin);
     this.#stage.update();
   }
 
-  /** 見た目の設定を変える．省いた項目は今の値のまま残る． */
+  /** 見た目の設定を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
   configure(options: Omit<BlotOptions, "progress">): void {
-    this.#style = options.style ?? this.#style;
-    this.#fill = options.fill ?? this.#fill;
-    this.#isReveal = options.reveal ?? this.#isReveal;
-    this.#layer = options.layer ?? this.#layer;
-    this.#origin = options.origin ? toOrigin(options.origin) : this.#origin;
-    this.#irregularity = toIrregularity(options.irregularity, this.#irregularity);
-    if (options.spring) {
-      this.#progress.setSpring(options.spring);
+    if (this.#stage.isDisposed) {
+      return;
     }
+    this.#applyLook(options);
+    if ("origin" in options) {
+      this.#origin = toOrigin(options.origin);
+    }
+    this.#progress.setSpring(toSpring(this.#options.spring ?? {}));
     this.#stage.setLayer(this.#resolveLayer());
     this.#stage.update();
   }
@@ -153,12 +160,21 @@ export class Blot {
     this.#stage.dispose();
   }
 
+  #applyLook(changes: BlotOptions): void {
+    this.#options = mergeOptions(this.#options, changes);
+    const { style, fill, reveal, irregularity } = this.#options;
+    this.#style = style ?? "bleed";
+    this.#fill = fill ?? DEFAULT_FILL;
+    this.#isReveal = reveal ?? false;
+    this.#irregularity = clampFinite(irregularity, 0, 0.25, DEFAULT_IRREGULARITY);
+  }
+
   get #isStamp(): boolean {
     return this.#style === "stamp" && !this.#isReveal;
   }
 
   #resolveLayer(): CanvasLayer {
-    return this.#layer ?? (this.#isStamp ? "back" : "front");
+    return this.#options.layer ?? (this.#isStamp ? "back" : "front");
   }
 
   #draw(context: CanvasRenderingContext2D, width: number, height: number): void {
@@ -211,10 +227,6 @@ export class Blot {
     }
     context.closePath();
   }
-}
-
-function toIrregularity(value: number | undefined, fallback = DEFAULT_IRREGULARITY): number {
-  return clampFinite(value ?? fallback, 0, 0.25, fallback);
 }
 
 /** 指定した位置から墨が広がる表現を，要素に付ける． */

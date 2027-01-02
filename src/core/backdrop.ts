@@ -2,6 +2,7 @@
 
 import { startTask, stopTask, type FrameTask } from "./frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "./motionPreference.js";
+import { toSpring, type SpringConfig } from "./springSolver.js";
 
 /** Canvasを置く場所．"back" は要素の中身の後ろ，"front" は中身の手前． */
 export type CanvasLayer = "back" | "front";
@@ -146,9 +147,32 @@ function releaseStyle(container: HTMLElement): void {
   }
 }
 
-/** 有限の数値なら範囲に収め，そうでなければ fallback を返す． */
-export function clampFinite(value: number, min: number, max: number, fallback: number): number {
-  return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+/** 有限の数値なら範囲に収め，そうでなければ（省かれた場合も） fallback を返す． */
+export function clampFinite(
+  value: number | undefined,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  return value !== undefined && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, value))
+    : fallback;
+}
+
+/**
+ * 今の設定に変更を重ねる．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る．
+ * ばねは，片方の値だけを渡したときに，もう片方を今の値のまま残す．
+ * 不正なばねはここで断り，呼び出し側の今の設定に混ざらないようにする．
+ */
+export function mergeOptions<Options extends { spring?: Partial<SpringConfig> | undefined }>(
+  current: Options,
+  changes: Options,
+): Options {
+  const spring = changes.spring && { ...current.spring, ...changes.spring };
+  if (spring) {
+    toSpring(spring);
+  }
+  return { ...current, ...changes, ...(spring && { spring }) };
 }
 
 /** InkStage から呼ばれる，パターンごとの処理． */

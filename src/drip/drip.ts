@@ -59,6 +59,9 @@ const TYPING_SPACING = 3.1;
 const TYPING_LIFT = 1.2;
 const TYPING_DOT_SCALE = 0.75;
 const TRACE_LINE_WIDTH = 1.5;
+// 落ちた跡の輪の，始まりと終わりの半径（雫の半径に対する倍率）．
+const RING_START = 1.2;
+const RING_END = 2.6;
 // ちぎれる雫：落ち始めてからこの長さ（半径に対する倍率）まで，根元の水滴とくびれでつながる．
 const NECK_LENGTH = 5;
 // 背の低い要素でも着地する前にちぎれるよう，落ちる距離に対する割合でも制限する．
@@ -82,6 +85,7 @@ function createSlot(): DropSlot {
 export class Drip {
   readonly #stage: InkStage;
   readonly #slots: readonly DropSlot[] = Array.from({ length: MAX_DROPS }, createSlot);
+  #options: DripOptions = {};
   #style: DripStyle = "hang";
   #fill = DEFAULT_FILL;
   #radius = DEFAULT_RADIUS;
@@ -131,6 +135,9 @@ export class Drip {
 
   /** すべての雫と点を消す． */
   clear(): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#isTyping = false;
     for (const slot of this.#slots) {
       slot.isActive = false;
@@ -138,8 +145,11 @@ export class Drip {
     this.#stage.update();
   }
 
-  /** 見た目の設定を変える．省いた項目は今の値のまま残る．半径と時間は，次に落とす雫から変わる． */
+  /** 見た目の設定を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る．半径と時間は，次に落とす雫から変わる． */
   configure(options: DripOptions): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#applyLook(options);
     this.#stage.update();
   }
@@ -159,22 +169,29 @@ export class Drip {
     this.#stage.dispose();
   }
 
-  #applyLook({ style, fill, radius, gravity, traceDuration }: DripOptions): void {
-    this.#style = style ?? this.#style;
-    this.#fill = fill ?? this.#fill;
-    this.#radius = clampFinite(radius ?? this.#radius, 2, 32, this.#radius);
-    this.#gravity = clampFinite(gravity ?? this.#gravity, 80, 3000, this.#gravity);
-    this.#traceDuration = clampFinite(
-      traceDuration ?? this.#traceDuration,
-      0.3,
-      10,
-      this.#traceDuration,
-    );
+  #applyLook(changes: DripOptions): void {
+    this.#options = { ...this.#options, ...changes };
+    const { style, fill, radius, gravity, traceDuration } = this.#options;
+    this.#style = style ?? "hang";
+    this.#fill = fill ?? DEFAULT_FILL;
+    this.#radius = clampFinite(radius, 2, 32, DEFAULT_RADIUS);
+    this.#gravity = clampFinite(gravity, 80, 3000, DEFAULT_GRAVITY);
+    this.#traceDuration = clampFinite(traceDuration, 0.3, 10, DEFAULT_TRACE_DURATION);
   }
 
-  /** 雫が止まる高さ． */
+  /** 雫が止まる高さ．"trace" では，広がりきった輪が下端からはみ出さない高さにする． */
   #getFloor({ radius }: DropSlot): number {
-    return Math.max(radius, this.#stage.height - radius * FLOOR_GAP);
+    const { height } = this.#stage;
+    if (this.#style === "trace") {
+      return height - this.#getRingRadius(radius) - TRACE_LINE_WIDTH / 2;
+    }
+    return Math.max(radius, height - radius * FLOOR_GAP);
+  }
+
+  /** 落ちた跡の輪が，広がりきったときの半径．背の低い要素では，高さに収まる大きさまでにする． */
+  #getRingRadius(radius: number): number {
+    const room = Math.max(0, this.#stage.height - TRACE_LINE_WIDTH) / 2;
+    return Math.min(radius * RING_END, room);
   }
 
   /** 動きを減らす設定では，点を揺らさずに出したままにする．雫の跡は，時間がたてば消す． */
@@ -281,8 +298,10 @@ export class Drip {
     context.globalAlpha = 1 - faded;
     context.beginPath();
     if (this.#style === "trace") {
+      const end = this.#getRingRadius(radius);
+      const start = Math.min(radius * RING_START, end);
       context.lineWidth = TRACE_LINE_WIDTH;
-      context.arc(x, y, radius * (1.2 + faded * 1.4), 0, Math.PI * 2);
+      context.arc(x, y, start + (end - start) * faded, 0, Math.PI * 2);
       context.stroke();
     } else {
       context.ellipse(x, y, radius * (1.1 + faded * 0.4), radius * 0.55, 0, 0, Math.PI * 2);

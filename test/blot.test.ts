@@ -9,6 +9,10 @@ test("Blot: computeCoverRadius handles corner origin and non-finite inputs", () 
   assert.equal(computeCoverRadius(300, 400, { x: 0, y: 0 }), 500);
   assert.equal(computeCoverRadius(0, 400, { x: 0.5, y: 0.5 }), 0);
   assert.equal(computeCoverRadius(300, 400, { x: Number.NaN, y: Number.POSITIVE_INFINITY }), 250);
+  for (const size of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(computeCoverRadius(size, 400, { x: 0.5, y: 0.5 }), 0);
+    assert.equal(computeCoverRadius(300, size, { x: 0.5, y: 0.5 }), 0);
+  }
 });
 
 test("Blot: 広げると1，縮めると0まで動いて止まる", () => {
@@ -27,5 +31,19 @@ test("Blot: 広げると1，縮めると0まで動いて止まる", () => {
     blot.spread();
     assert.equal(countPendingFrames(), 0);
     assert.equal(container.children.length, 0);
+  });
+});
+
+test("Blot: undefined を渡した項目は既定に戻り，広げた位置は変わらない", () => {
+  withDom(() => {
+    const container = createMockElement(300, 200);
+    const blot = createBlot(asElement(container), { layer: "back", reveal: true, fill: "#ff0000" });
+    const { style } = container.children[0]!;
+    assert.equal(style["zIndex"], "-1");
+    blot.configure({ layer: undefined, reveal: undefined });
+    assert.equal(style["zIndex"], "2147483647");
+    assert.equal(blot.getSnapshot().reveal, false);
+    assert.equal(container.children[0]!.getContext("2d")!.fillStyle, "#ff0000");
+    blot.dispose();
   });
 });

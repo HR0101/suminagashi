@@ -3,11 +3,12 @@
 import {
   InkStage,
   clampFinite,
+  mergeOptions,
   toLocalRect,
   type CanvasLayer,
   type LocalFrame,
 } from "../core/backdrop.js";
-import { DEFAULT_SPRING, type SpringConfig } from "../core/springSolver.js";
+import { toSpring, type SpringConfig } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
 
 /** Wellの描画スタイル． */
@@ -91,21 +92,19 @@ export class Well {
   readonly #radius: SpringValue;
   readonly #depth: SpringValue;
   readonly #springs: readonly SpringValue[];
-  #style: WellStyle;
-  #fill: string;
-  #padding: number;
-  #defaultRadius: number;
+  #options: WellOptions = {};
+  #style: WellStyle = "spotlight";
+  #fill = DEFAULT_FILL;
+  #padding = DEFAULT_PADDING;
+  #defaultRadius = DEFAULT_RADIUS;
   #isOpen: boolean;
   #target: HTMLElement | null = null;
 
   constructor(container: HTMLElement, options: WellOptions = {}) {
-    this.#style = options.style ?? "spotlight";
-    this.#fill = options.fill ?? DEFAULT_FILL;
-    this.#padding = toPadding(options.padding);
-    this.#defaultRadius = toRadius(options.radius);
+    this.#applyLook(options);
     this.#isOpen = options.open ?? false;
 
-    const spring = { ...DEFAULT_SPRING, ...options.spring };
+    const spring = toSpring(options.spring ?? {});
     const createLength = (): SpringValue => new SpringValue(0, { ...spring, ...RECT_REST });
     this.#x = createLength();
     this.#y = createLength();
@@ -141,6 +140,9 @@ export class Well {
 
   /** コンテナの中の範囲に注目させる． */
   focusRect(rect: WellFocusRect): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#target = null;
     this.#aim(rect);
     this.#show();
@@ -148,6 +150,9 @@ export class Well {
 
   /** 注目をやめて開き，全体を覆う． */
   cover(): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#target = null;
     const x = this.#x.target + this.#width.target / 2;
     const y = this.#y.target + this.#height.target / 2;
@@ -157,6 +162,9 @@ export class Well {
 
   /** 最後に注目した範囲のまま開く．まだ注目していなければ，全体を覆う． */
   open(): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     // 閉じている間に，要素が動いていることがある．
     this.#aimAtTarget();
     this.#show();
@@ -164,21 +172,23 @@ export class Well {
 
   /** 覆いや窪みを閉じる． */
   clear(): void {
+    if (this.#stage.isDisposed) {
+      return;
+    }
     this.#isOpen = false;
     this.#depth.target = 0;
     this.#stage.update();
   }
 
-  /** 見た目の設定を変える．省いた項目は今の値のまま残る． */
+  /** 見た目の設定を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
   configure(options: Omit<WellOptions, "open">): void {
-    this.#style = options.style ?? this.#style;
-    this.#fill = options.fill ?? this.#fill;
-    this.#padding = toPadding(options.padding, this.#padding);
-    this.#defaultRadius = toRadius(options.radius, this.#defaultRadius);
-    if (options.spring) {
-      for (const spring of this.#springs) {
-        spring.setSpring(options.spring);
-      }
+    if (this.#stage.isDisposed) {
+      return;
+    }
+    this.#applyLook(options);
+    const spring = toSpring(this.#options.spring ?? {});
+    for (const value of this.#springs) {
+      value.setSpring(spring);
     }
     this.#aimAtTarget();
     this.#stage.setLayer(toLayer(this.#style));
@@ -207,6 +217,15 @@ export class Well {
     this.#target = null;
   }
 
+  #applyLook(changes: WellOptions): void {
+    this.#options = mergeOptions(this.#options, changes);
+    const { style, fill, padding, radius } = this.#options;
+    this.#style = style ?? "spotlight";
+    this.#fill = fill ?? DEFAULT_FILL;
+    this.#padding = clampFinite(padding, 0, MAX_PADDING, DEFAULT_PADDING);
+    this.#defaultRadius = clampFinite(radius, 0, MAX_RADIUS, DEFAULT_RADIUS);
+  }
+
   #show(): void {
     this.#isOpen = true;
     this.#depth.target = 1;
@@ -222,7 +241,7 @@ export class Well {
     this.#y.target = clampFinite(y, -MAX_LENGTH, MAX_LENGTH, 0);
     this.#width.target = clampFinite(width, 0, MAX_LENGTH, 0);
     this.#height.target = clampFinite(height, 0, MAX_LENGTH, 0);
-    this.#radius.target = toRadius(radius, this.#defaultRadius);
+    this.#radius.target = clampFinite(radius, 0, MAX_RADIUS, this.#defaultRadius);
     const isHidden = this.#depth.current <= DEPTH_REST.restDistance;
     const hasHole = this.#width.current > 0 && this.#height.current > 0;
     if (isHidden) {
@@ -305,14 +324,6 @@ export class Well {
       radius + outset,
     );
   }
-}
-
-function toPadding(value: number | undefined, fallback = DEFAULT_PADDING): number {
-  return clampFinite(value ?? fallback, 0, MAX_PADDING, fallback);
-}
-
-function toRadius(value: number | undefined, fallback = DEFAULT_RADIUS): number {
-  return clampFinite(value ?? fallback, 0, MAX_RADIUS, fallback);
 }
 
 /** 注目させたい範囲を示す照明や窪みを，要素に付ける． */
