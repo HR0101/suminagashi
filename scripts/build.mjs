@@ -14,6 +14,8 @@ const EXTERNAL = ["react"];
 const OUTPUT_DIRECTORY = "dist";
 const TARGET = "es2022";
 const BYTES_PER_KILOBYTE = 1024;
+const MAX_CORE_GZIP_BYTES = 7 * BYTES_PER_KILOBYTE;
+const MAX_TOTAL_GZIP_BYTES = 20 * BYTES_PER_KILOBYTE;
 
 async function buildDistribution() {
   await rm(OUTPUT_DIRECTORY, { recursive: true, force: true });
@@ -21,12 +23,13 @@ async function buildDistribution() {
     entryPoints: ENTRIES,
     outdir: OUTPUT_DIRECTORY,
     bundle: true,
-    // 共有ループが入口ごとに複製されないよう，共通部分を1つのファイルに分ける．
+    // 共有の描画ループやばね計算が入口ごとに複製されないよう，共通部分を分離する．
     splitting: true,
     format: "esm",
     target: TARGET,
     external: EXTERNAL,
     sourcemap: true,
+    sourcesContent: false,
   });
 }
 
@@ -57,5 +60,13 @@ for (const [name, entry] of Object.entries(ENTRIES)) {
   const added = ((totalBytes - previousBytes) / BYTES_PER_KILOBYTE).toFixed(2);
   const total = (totalBytes / BYTES_PER_KILOBYTE).toFixed(2);
   console.log(`${name}: +${added} KB（ここまでの合計 ${total} KB，minify + gzip）`);
+  if (name === "core/index" && totalBytes > MAX_CORE_GZIP_BYTES) {
+    console.error(`サイズ予算超過: ${name} が ${MAX_CORE_GZIP_BYTES / BYTES_PER_KILOBYTE} KB を超えています`);
+    process.exit(1);
+  }
   previousBytes = totalBytes;
+}
+if (previousBytes > MAX_TOTAL_GZIP_BYTES) {
+  console.error(`サイズ予算超過: 合計が ${MAX_TOTAL_GZIP_BYTES / BYTES_PER_KILOBYTE} KB を超えています`);
+  process.exit(1);
 }

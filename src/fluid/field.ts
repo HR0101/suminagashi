@@ -10,6 +10,8 @@ export interface FluidShape {
   radius: number;
   /** ほかの図形との混ざりやすさ．0なら混ざらず，1なら最大限に混ざる． */
   blend: number;
+  /** 同じグループ同士を自動結合するための識別子．未指定時は未指定同士が結合される． */
+  group?: string | number | undefined;
 }
 
 /** 本体から伸びる液体の糸．両端の太さが違う丸い棒で表す． */
@@ -87,13 +89,17 @@ export function prepareStrand(strand: FluidStrand): void {
   const axisX = strand.endX - strand.startX;
   const axisY = strand.endY - strand.startY;
   const length = Math.sqrt(axisX * axisX + axisY * axisY);
-  strand.length = length;
-  if (length > 0) {
+  if (length > 0 && Number.isFinite(length)) {
+    strand.length = length;
     strand.unitX = axisX / length;
     strand.unitY = axisY / length;
     // 側面は両端の円の共通接線になる．片方の円がもう片方を含む場合は1以上になる．
     strand.slope = (strand.startRadius - strand.endRadius) / length;
     strand.cosine = Math.sqrt(Math.max(1 - strand.slope * strand.slope, 0));
+  } else {
+    strand.length = 0;
+    strand.slope = 0;
+    strand.cosine = 1;
   }
 }
 
@@ -101,15 +107,19 @@ export function clampRadius(shape: FluidShape): number {
   return Math.max(0, Math.min(shape.radius, shape.halfWidth, shape.halfHeight));
 }
 
+export function clampBlend(blend: number): number {
+  return Number.isFinite(blend) ? Math.min(Math.max(blend, 0), 1) : 0;
+}
+
 /** 格子の各点に距離を書き込む．図形ごとに影響が届く範囲だけを計算する． */
 export function fillField(field: Float32Array, grid: FieldGrid, scene: FluidScene): void {
   field.fill(FAR_DISTANCE, 0, grid.columns * grid.rows);
   for (const shape of scene.shapes) {
-    addShapeToField(field, grid, shape, scene.blendRange * shape.blend);
+    addShapeToField(field, grid, shape, scene.blendRange * clampBlend(shape.blend));
   }
   for (let index = 0; index < scene.strandCount; index++) {
     const strand = scene.strands[index]!;
-    addStrandToField(field, grid, strand, scene.blendRange * strand.blend);
+    addStrandToField(field, grid, strand, scene.blendRange * clampBlend(strand.blend));
   }
 }
 
@@ -119,6 +129,15 @@ function addShapeToField(
   shape: FluidShape,
   range: number,
 ): void {
+  if (
+    !Number.isFinite(shape.centerX) ||
+    !Number.isFinite(shape.centerY) ||
+    !Number.isFinite(shape.halfWidth) ||
+    !Number.isFinite(shape.halfHeight) ||
+    !Number.isFinite(shape.radius)
+  ) {
+    return;
+  }
   const { columns, rows, originX, originY, cellSize } = grid;
   const reach = range + cellSize * Math.SQRT2;
   const radius = clampRadius(shape);
@@ -154,6 +173,16 @@ function addStrandToField(
   strand: FluidStrand,
   range: number,
 ): void {
+  if (
+    !Number.isFinite(strand.startX) ||
+    !Number.isFinite(strand.startY) ||
+    !Number.isFinite(strand.endX) ||
+    !Number.isFinite(strand.endY) ||
+    !Number.isFinite(strand.startRadius) ||
+    !Number.isFinite(strand.endRadius)
+  ) {
+    return;
+  }
   const { columns, rows, originX, originY, cellSize } = grid;
   const reach = Math.max(strand.startRadius, strand.endRadius) + range + cellSize * Math.SQRT2;
   const left = Math.min(strand.startX, strand.endX) - reach;
@@ -169,11 +198,35 @@ function addStrandToField(
     const y = originY + row * cellSize;
     const rowStart = row * columns;
     for (let column = firstColumn; column <= lastColumn; column++) {
-      sampleStrand(strand, originX + column * cellSize, y, scratch);
+      const distance = strandDistance(strand, originX + column * cellSize, y);
       const index = rowStart + column;
-      field[index] = blendDistance(field[index]!, scratch.distance, range);
+      field[index] = blendDistance(field[index]!, distance, range);
     }
   }
+}
+
+/** 勾配計算を省いた糸の符号付き距離．格子塗りつぶしの高速化に使う． */
+function strandDistance(strand: FluidStrand, x: number, y: number): number {
+  const { startX, startY, endX, endY, startRadius, endRadius } = strand;
+  const { length, unitX, unitY, slope, cosine } = strand;
+  if (length <= Math.abs(startRadius - endRadius)) {
+    const centerX = startRadius >= endRadius ? startX : endX;
+    const centerY = startRadius >= endRadius ? startY : endY;
+    const radius = startRadius >= endRadius ? startRadius : endRadius;
+    return Math.hypot(x - centerX, y - centerY) - radius;
+  }
+  const relativeX = x - startX;
+  const relativeY = y - startY;
+  const along = relativeX * unitX + relativeY * unitY;
+  const across = Math.abs(relativeY * unitX - relativeX * unitY);
+  const position = along * cosine - across * slope;
+  if (position < 0) {
+    return Math.hypot(relativeX, relativeY) - startRadius;
+  }
+  if (position > cosine * length) {
+    return Math.hypot(x - endX, y - endY) - endRadius;
+  }
+  return across * cosine + along * slope - startRadius;
 }
 
 /** 2つの距離をなめらかにつなぐ．差が range 以上なら小さい方をそのまま返す． */
@@ -203,21 +256,34 @@ export function sampleField(
   out.gradientY = 0;
   for (const shape of scene.shapes) {
     if (
+      !Number.isFinite(shape.centerX) ||
+      !Number.isFinite(shape.centerY) ||
+      !Number.isFinite(shape.halfWidth) ||
+      !Number.isFinite(shape.halfHeight) ||
+      !Number.isFinite(shape.radius) ||
       Math.abs(x - shape.centerX) > shape.halfWidth + reach ||
       Math.abs(y - shape.centerY) > shape.halfHeight + reach
     ) {
       continue;
     }
     sampleShape(shape, x, y, scratch);
-    blendSample(out, scratch, scene.blendRange * shape.blend);
+    blendSample(out, scratch, scene.blendRange * clampBlend(shape.blend));
   }
   for (let index = 0; index < scene.strandCount; index++) {
     const strand = scene.strands[index]!;
-    if (isFarFromStrand(strand, x, y, reach)) {
+    if (
+      !Number.isFinite(strand.startX) ||
+      !Number.isFinite(strand.startY) ||
+      !Number.isFinite(strand.endX) ||
+      !Number.isFinite(strand.endY) ||
+      !Number.isFinite(strand.startRadius) ||
+      !Number.isFinite(strand.endRadius) ||
+      isFarFromStrand(strand, x, y, reach)
+    ) {
       continue;
     }
     sampleStrand(strand, x, y, scratch);
-    blendSample(out, scratch, scene.blendRange * strand.blend);
+    blendSample(out, scratch, scene.blendRange * clampBlend(strand.blend));
   }
 }
 

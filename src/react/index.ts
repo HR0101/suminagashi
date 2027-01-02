@@ -91,17 +91,34 @@ export function useMotion(
 
 /** 要素をドラッグできるようにする．関数を毎回新しく渡しても，最新のものが呼ばれる． */
 export function useDrag(ref: ElementRef, options: DragHookOptions = {}): RefObject<Drag | null> {
-  const { axis, bounds, overdrag, glide, snapTo, releaseSpring, onStart, onEnd } = options;
-  // 前回だけ指定した項目が残らないよう，省かれた項目も undefined として渡す．
-  const resolved: DragOptions = {
+  const {
     axis,
-    bounds: isRef(bounds) ? () => bounds.current : bounds,
+    bounds,
+    handle,
+    ignore,
     overdrag,
     glide,
     snapTo,
     releaseSpring,
     onStart,
+    onMove,
     onEnd,
+    onCancel,
+  } = options;
+  // 前回だけ指定した項目が残らないよう，省かれた項目も undefined として渡す．
+  const resolved: DragOptions = {
+    axis,
+    bounds: isRef(bounds) ? () => bounds.current : bounds,
+    handle,
+    ignore,
+    overdrag,
+    glide,
+    snapTo,
+    releaseSpring,
+    onStart,
+    onMove,
+    onEnd,
+    onCancel,
   };
   const drag = useAttachment(ref, (element) => enableDrag(animate(element), resolved));
 
@@ -118,9 +135,33 @@ function isRef(bounds: DragHookOptions["bounds"]): bounds is ElementRef {
 /** ref が指す要素の背面に液体を描く．戻り値は useFluidShape に渡す． */
 export function useFluid(
   ref: ElementRef,
-  { mergeDistance, stretch, cellSize, fill }: FluidOptions = {},
+  {
+    mergeDistance,
+    stretch,
+    cellSize,
+    fill,
+    blendRange,
+    holdSeconds,
+    maxPixelRatio,
+    renderPath,
+    onMerge,
+    onTear,
+    respectReducedMotion,
+  }: FluidOptions = {},
 ): Fluid {
-  const options = { mergeDistance, stretch, cellSize, fill };
+  const options = {
+    mergeDistance,
+    stretch,
+    cellSize,
+    fill,
+    blendRange,
+    holdSeconds,
+    maxPixelRatio,
+    renderPath,
+    onMerge,
+    onTear,
+    respectReducedMotion,
+  };
   const [fluid] = useState(() => new Fluid(options));
   useAttachment(ref, (element) => {
     fluid.attach(element);

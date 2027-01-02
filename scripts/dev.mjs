@@ -1,7 +1,7 @@
 // デモを変換しながら手元で配信する．
 import { context } from "esbuild";
 
-const PORT = 5180;
+const PORT = Number(process.env.PORT) || 5180;
 
 const builder = await context({
   entryPoints: ["demo/main.ts"],

@@ -24,10 +24,17 @@ jobs:
     #   max-file-size-mb: 10
     #   always-run-builds: false
 
-  # このリポ固有のジョブを追加したい場合は以下に続けて書けます:
-  # custom-job:
-  #   needs: common
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v6
-  #     - run: echo "custom step"
+  # このリポ固有のジョブ: Node 20 / 22 で型検査・テスト・ビルド・配布物検証を実行する．
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - run: npm run check

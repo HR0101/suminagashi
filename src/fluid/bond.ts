@@ -8,6 +8,8 @@ export interface BondSettings {
   mergeDistance: number;
   /** つながった状態で，この間隔（px）まで伸びる． */
   tearDistance: number;
+  /** つながる間隔を超えたまま止めた糸が，細って切れるまでの時間（秒）．既定は0.7． */
+  holdSeconds?: number | undefined;
 }
 
 const REACH_SPRING = {
@@ -51,6 +53,11 @@ export class Bond {
     readonly shapeB: FluidShape,
   ) {}
 
+  /** 現在の配置で糸がつながっているかどうか． */
+  get isJoined(): boolean {
+    return this.#isJoined;
+  }
+
   /** 経過時間だけ進める．糸の形がまだ変わり続ける場合は true を返す． */
   step(settings: BondSettings, deltaSeconds: number): boolean {
     if (this.#isNew) {
@@ -61,13 +68,17 @@ export class Bond {
     this.#measureGap();
     const isNear = this.#gap <= settings.mergeDistance;
     const canBlend = Math.min(this.shapeA.blend, this.shapeB.blend) > 0;
+    const holdSeconds =
+      settings.holdSeconds !== undefined && Number.isFinite(settings.holdSeconds) && settings.holdSeconds > 0
+        ? settings.holdSeconds
+        : HOLD_SECONDS;
     if (!this.#isJoined) {
       this.#isJoined = isNear && canBlend;
       this.#hold = 1;
     } else if (isNear) {
       this.#hold = Math.min(1, this.#hold + deltaSeconds / HOLD_RECOVERY_SECONDS);
     } else {
-      this.#hold -= deltaSeconds / HOLD_SECONDS;
+      this.#hold -= deltaSeconds / holdSeconds;
     }
     if (this.#gap > settings.tearDistance || this.#hold <= 0 || !canBlend) {
       this.#isJoined = false;

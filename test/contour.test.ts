@@ -265,3 +265,22 @@ test("格子1マスより狭いくぼみの先端も，0.2px以内で描く", ()
   const largest = Math.max(...sink.loops.flat().map((point) => measureTrueOffset(scene, point)));
   assert.ok(largest < 0.2, `ずれ ${largest.toFixed(2)}px`);
 });
+
+test("非有限の cellSize や bounds を渡しても安全に無視する", () => {
+  const scene = createScene([roundedBox(200, 200, 40, 40, 12)]);
+  const sink = new RecordingSink();
+  traceContour(scene, 0, BOUNDS, sink);
+  traceContour(scene, Number.NaN, BOUNDS, sink);
+  traceContour(scene, CELL_SIZE, { left: Number.NaN, top: 0, right: 100, bottom: 100 }, sink);
+  assert.equal(sink.loops.length, 0);
+});
+
+test("512 頂点を超える大きな輪郭でもバッファ拡張して正確に描く", () => {
+  const radius = 180;
+  const sink = trace(createScene([roundedBox(300, 250, radius, radius, radius)]));
+  assert.equal(sink.loops.length, 1);
+  assert.equal(sink.closedCount, 1);
+  const area = Math.abs(measureArea(sink.loops[0]!));
+  const expected = Math.PI * radius * radius;
+  assert.ok(Math.abs(area / expected - 1) < 0.002);
+});
