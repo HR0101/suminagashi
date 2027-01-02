@@ -8,6 +8,7 @@
 
 - `FluidSurface.dispose()` と `FluidSurface.isDisposed`，および `respectReducedMotion` オプションを追加
 - 新しい液体表現パターン 8 種（`suminagashi/swirl`，`suminagashi/bead`，`suminagashi/wake`，`suminagashi/brim`，`suminagashi/plume`，`suminagashi/bridge`，`suminagashi/swell`，`suminagashi/splash`）および対応する React フック 8 種（`useSwirl`・`useBead`・`useWake`・`useBrim`・`usePlume`・`useBridge`・`useSwell`・`useSplash`）を追加
+- デモの `Tide` を，得票率と自動投票の付いた2択の投票に変更し，`npm run bench` に境界線の条件を追加
 - デモを全 13 パターンのインタラクティブ見本へ拡張し，新 8 パターンの Chrome 実ブラウザ E2E テスト（`test/browser/morePatterns.test.ts`）を追加
 - 既存の液体表現パターン `suminagashi/flow`（タブ・ナビ追従），`suminagashi/ripple`（墨滴・波紋・塗り），`suminagashi/veil`（4 辺弾性液体膜）および React フック `useFlow`・`useRipple`・`useVeil` を追加
 - デモに Fluid / Flow / Ripple / Veil / Tide の操作見本と，実ブラウザ E2E テスト（`test/browser/patterns.test.ts`）を追加
@@ -41,5 +42,4 @@
 - `enableDrag` の `handle`/`ignore` が要素の外側の祖先にも一致する不具合と，離したことが後から分かった場合に吸着先へ収まらない不具合を修正
 - `Ripple`・`Brim`・`Splash`・`Wake` で，枠線やスクロールがある要素の押した位置がずれる不具合を修正
 - `onUpdate` などの登録先が例外を投げると，各パターンの動きが途中で止まる不具合を修正
-- 図形が多いときの融合の負荷を改善（24個で，95%のフレームのJS処理が約2.8msから約2.2ms）
 - `SpringValue` の非有限値検証と `springSolver` の臨界減衰付近・巨大 `zeta` での数値安定性を改善

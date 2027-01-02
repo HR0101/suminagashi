@@ -31,6 +31,10 @@ const MENU_START_ANGLE = Math.PI * 1.1;
 const MENU_ANGLE_STEP = Math.PI * 0.267;
 const CLOSED_ITEM_SCALE = 0.35;
 const COST_SMOOTHING = 0.1;
+const TIDE_VOTE_STEP = 30;
+const TIDE_PUSH_STRENGTH = 0.8;
+const TIDE_AUTO_INTERVAL_MS = 420;
+const TIDE_AUTO_VOTES = { min: 10, max: 70 };
 
 function getElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -224,21 +228,60 @@ veilCard.addEventListener("pointercancel", releaseVeil);
 getElement("veilOpen").addEventListener("click", () => veil.open());
 getElement("veilClose").addEventListener("click", () => veil.close());
 
-// Tide：2勢力の投票バー
-const tideCounts = [5, 5];
-const tide = createTide(getElement("tideBar"), {
+// Tide：2勢力の投票
+const tideVotes = [1204, 1187];
+const tideLabels = [
+  { share: getElement("tideShareLeft"), votes: getElement("tideVotesLeft") },
+  { share: getElement("tideShareRight"), votes: getElement("tideVotesRight") },
+];
+const tideAutoButton = getElement("tideAuto");
+const tideSwayInput = getElement<HTMLInputElement>("tideSway");
+const tide = createTide(getElement("tideDuel"), {
   colors: ["#c73e2b", "#1f4b73"],
-  values: tideCounts,
+  values: tideVotes,
 });
-getElement("tideLeft").addEventListener("click", () => {
-  tideCounts[0]!++;
-  tide.to(tideCounts);
-  tide.push(0);
-});
-getElement("tideRight").addEventListener("click", () => {
-  tideCounts[1]!++;
-  tide.to(tideCounts);
-  tide.push(1);
+let tideAutoTimer: number | undefined;
+
+/** 数字には，動いている途中の境界線の位置ではなく，実際の得票率を出す． */
+function showTideVotes(): void {
+  const total = tideVotes.reduce((sum, votes) => sum + votes, 0);
+  tideLabels.forEach((label, side) => {
+    const votes = tideVotes[side]!;
+    label.share.textContent = `${((votes / total) * 100).toFixed(1)}%`;
+    label.votes.textContent = `${votes.toLocaleString("ja-JP")}票`;
+  });
+}
+
+function voteTide(side: number, votes = TIDE_VOTE_STEP): void {
+  tideVotes[side]! += votes;
+  showTideVotes();
+  tide.to(tideVotes);
+  tide.push(side, { strength: TIDE_PUSH_STRENGTH });
+}
+
+/** どちらかの組に，ばらつきのある票を入れる． */
+function voteTideRandomly(): void {
+  const { min, max } = TIDE_AUTO_VOTES;
+  voteTide(Math.random() < 0.5 ? 0 : 1, min + Math.round(Math.random() * (max - min)));
+}
+
+function toggleTideAuto(): void {
+  if (tideAutoTimer === undefined) {
+    voteTideRandomly();
+    tideAutoTimer = window.setInterval(voteTideRandomly, TIDE_AUTO_INTERVAL_MS);
+  } else {
+    window.clearInterval(tideAutoTimer);
+    tideAutoTimer = undefined;
+  }
+  tideAutoButton.setAttribute("aria-pressed", String(tideAutoTimer !== undefined));
+}
+
+showTideVotes();
+getElement("tideVoteLeft").addEventListener("click", () => voteTide(0));
+getElement("tideVoteRight").addEventListener("click", () => voteTide(1));
+tideAutoButton.addEventListener("click", toggleTideAuto);
+tideSwayInput.addEventListener("input", () => {
+  tide.configure({ sway: Number(tideSwayInput.value) });
 });
 
 function setPressedGroup(buttons: readonly HTMLButtonElement[], activeButton: HTMLButtonElement): void {

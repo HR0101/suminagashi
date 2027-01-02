@@ -235,6 +235,8 @@ tide.push(0); // 1番目の勢力の側から押して波を立てる
 
 投票の競り合いのように，勢力の境目を液体の境界線として描きます．波打っている間も，塗る面積は割合と一致します．優勢な側が変わらない限り，途中で逆転して見えることはありません．3つ以上の勢力や，`axis: "y"` を指定した水位の表示にも使えます．
 
+波の高さは，中心から片側へ境界線の長さの約13%（最大46px）を目安に抑えています．細い帯では波がほとんど見えないため，液体らしく見せるには，境界線の長さを200px以上にしてください．
+
 表10：`createTide` の設定と機能
 
 | 名前 | 内容 |
@@ -515,5 +517,5 @@ Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](d
 | `npm run typecheck` | 型検査（`tsconfig.json` と `tsconfig.build.json`） |
 | `npm run build` | 型検査後に配布用ファイルを作成し，圧縮後サイズと予算を確認 |
 | `npm run verify:dist` | `dist/` の公開エントリと主要シンボル解決の確認 |
-| `npm run bench` | 負荷の計測（Google Chromeが必要） |
+| `npm run bench` | 融合，コア，境界線の負荷の計測（Google Chromeが必要） |
 | `npm run bench:safari` | Safariでの負荷の計測（計測中はSafariのウィンドウを表示しておく） |
