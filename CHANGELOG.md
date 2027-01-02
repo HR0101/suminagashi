@@ -7,6 +7,8 @@
 ### Added
 
 - `FluidSurface.dispose()` と `FluidSurface.isDisposed`，および `respectReducedMotion` オプションを追加
+- 新しい液体表現パターン `suminagashi/flow`（タブ・ナビ追従），`suminagashi/ripple`（墨滴・波紋・塗り），`suminagashi/veil`（4 辺弾性液体膜）および React フック `useFlow`・`useRipple`・`useVeil` を追加
+- デモに全 5 パターン（Fluid / Flow / Ripple / Veil / Tide）の操作見本と，実ブラウザ E2E テスト（`test/browser/patterns.test.ts`）を追加
 - `FluidSurface` / `Fluid` に `hasShape`/`has`・`clear`・動的 `bond`/`unbond`/`isBonded`，`onMerge`/`onTear`，`renderPath`，`blendRange`/`holdSeconds`/`maxPixelRatio`，`CanvasGradient`/`CanvasPattern` 塗り，疎配置クラスタ分割，`OffscreenCanvas` 対応，`group` 分離を追加
 - `suminagashi/fluid` から `FluidSurface`・`traceContour`・`sampleField`・`createStrand`・`prepareStrand` 等を公開
 - `Motion` で `SVGElement` 対応（ジェネリック型互換），`scaleX`/`scaleY`，`onStart`/`onComplete`/`onDispose`，`onUpdate(deltaSeconds)`，`AbortSignal` 対応を追加

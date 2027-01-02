@@ -29,8 +29,20 @@ const EXPECTED_EXPORTS = {
     "createStrand",
     "prepareStrand",
   ],
+  "./flow": ["createFlow", "Flow"],
+  "./ripple": ["createRipple", "Ripple"],
+  "./veil": ["createVeil", "Veil"],
   "./tide": ["createTide", "Tide"],
-  "./react": ["useMotion", "useDrag", "useFluid", "useFluidShape", "useTide"],
+  "./react": [
+    "useMotion",
+    "useDrag",
+    "useFluid",
+    "useFluidShape",
+    "useFlow",
+    "useRipple",
+    "useVeil",
+    "useTide",
+  ],
 };
 
 const packageJson = JSON.parse(await readFile("package.json", "utf8"));

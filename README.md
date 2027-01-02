@@ -4,6 +4,18 @@
 
 現在は開発中です．npmには公開していません．APIは今後変わります．
 
+## UI に合わせた液体パターンの選び方
+
+表1：suminagashi が提供する 5 つの液体表現パターン
+
+| パターン | 入口 | 向いている UI |
+| --- | --- | --- |
+| **Fluid（融合）** | `suminagashi/fluid` | FAB＋展開メニュー，ドラッグ可能なカードやボタンの合体・分離 |
+| **Flow（流れ）** | `suminagashi/flow` | タブバー，セグメントコントロール，ナビゲーションの選択インジケータ |
+| **Ripple（波紋）** | `suminagashi/ripple` | ボタン・カード・リスト項目のタップ／クリック／長押しフィードバック |
+| **Veil（幕・辺）** | `suminagashi/veil` | pull-to-refresh，スワイプドロワー，シート端のオーバースクロール，画面遷移カーテン |
+| **Tide（潮目）** | `suminagashi/tide` | 投票や進捗の競り合い，水位計，複数比率の液体ゲージ |
+
 ## 試す
 
 ```bash
@@ -29,7 +41,7 @@ card.to({ x: 200, scale: 1.1 });
 
 1回だけ別のばねで動かすには，`card.to({ x: 0 }, { spring: { response: 0.2 } })` のように指定します．省いた項目は `animate` で指定した値を使います．
 
-表1：`animate` が返す値の主な機能
+表2：`animate` が返す値の主な機能
 
 | 名前 | 内容 |
 | --- | --- |
@@ -61,7 +73,7 @@ enableDrag(animate(element), {
 
 指に1対1で追従し，離すと速度を引き継いで滑ります．
 
-表2：`enableDrag` の主な設定
+表3：`enableDrag` の主な設定
 
 | 名前 | 内容 |
 | --- | --- |
@@ -78,7 +90,7 @@ enableDrag(animate(element), {
 
 ## 低レベルAPI（ばね値・描画ループ・視差効果）
 
-表3：`suminagashi` が公開している補助API
+表4：`suminagashi` が公開している補助API
 
 | 名前 | 内容 |
 | --- | --- |
@@ -106,7 +118,7 @@ animate(button).to({ x: 120 }); // 液体も同じフレームで付いていく
 
 `container` の背面にCanvasを1枚置き，登録した要素の形を液体として描きます．文字や操作は通常のDOMのままです．液体が見えるように，登録する要素の背景は透明にしてください．位置，大きさ，角の丸みは要素から読み取ります．
 
-表4：`createFluid` の設定
+表5：`createFluid` の設定
 
 | 名前 | 内容 |
 | --- | --- |
@@ -121,14 +133,14 @@ animate(button).to({ x: 120 }); // 液体も同じフレームで付いていく
 | `cellSize` | 輪郭を求める格子の幅（px）です（既定は6）．小さいほど細い部分を拾えますが，計算が増えます |
 | `respectReducedMotion` | OSの「視差効果を減らす」設定に従い，糸の伸縮を省くかどうかです（既定は `true`） |
 
-表5：`createFluid` が返す値の機能
+表6：`createFluid` が返す値の機能
 
 | 名前 | 内容 |
 | --- | --- |
 | `add(element, options)` | 要素を加えます．`radius` で角の丸みを，`bondTo` で糸を結ぶ相手を指定できます |
 | `remove(element)`，`clear()`，`has(element)` | 要素の削除・全消去・登録確認を行います |
 | `bond(a, b)`，`unbond(a, b)`，`isBonded(a, b)` | 2つの要素の結合を動的に追加・解除・確認します |
-| `configure(options)` | 表4の設定をあとから変えます |
+| `configure(options)` | 表5の設定をあとから変えます |
 | `refresh()` | 位置を測り直します．大きさを変えずに配置だけを変えたときに呼びます |
 | `dispose()` | 液体を消し，`container` のスタイルを元に戻します |
 
@@ -139,6 +151,69 @@ animate(button).to({ x: 120 }); // 液体も同じフレームで付いていく
 - `rotate` は液体の形に反映されません．
 - 液体は `container` の内側にだけ描かれます．
 - 液体は1色で塗るため，要素ごとの色や `backdrop-filter` とは併用できません．
+
+## 選択間を液体でつなぐ（Flow）
+
+```ts
+import { createFlow } from "suminagashi/flow";
+
+const flow = createFlow(tabBar, { fill: "#14181c", viscosity: 0.65 });
+flow.select(activeTab);
+```
+
+先行する液滴と遅れて追従する液滴を融合させることで，タブやナビの選択切り替え時に液体が伸びて合流する表現を作ります．
+
+表7：`createFlow` の主な設定
+
+| 名前 | 内容 |
+| --- | --- |
+| `fill` | 液体の塗りです（文字列・`CanvasGradient`・`CanvasPattern`） |
+| `padding` | 選択要素の周囲に加える余白（px）です（既定は `0`） |
+| `radius` | 角の丸み（px）です．省くと選択要素の `border-radius` を使います |
+| `viscosity` | 粘り気（0〜1）です（既定は `0.6`）．高いほど後尾が遅れて伸びます |
+| `response`，`dampingRatio` | 先行する液滴のばね設定です |
+| `select(element, { immediate })` | 移動先の要素を選びます．`null` を渡すと滑らかに消えます |
+
+## 墨滴や波紋で反応する（Ripple）
+
+```ts
+import { createRipple } from "suminagashi/ripple";
+
+const ripple = createRipple(button, { style: "ink", fill: "rgba(20, 24, 28, 0.2)" });
+```
+
+ボタンやカードを押した場所から，低次の調和振動で揺らぐ有機的な墨滴・波紋・塗りを広げます．
+
+表8：`createRipple` の主な設定
+
+| 名前 | 内容 |
+| --- | --- |
+| `style` | `"ink"`（広がる墨滴），`"ring"`（広がる輪），`"fill"`（満ちて留まる液体） |
+| `trigger` | `"pointerdown"`（既定），`"click"`（キーボード起動対応），`"manual"` |
+| `wobble` | 輪郭の有機的なゆらぎの強さ（0〜1，既定は `0.45`） |
+| `fill`，`lineWidth` | 塗り／輪の色と，`"ring"` 時の基準線幅（px）です |
+| `drop(x, y)`，`fill(x, y)`，`drain()` | 手動で波紋を出す／満たす／引く操作です |
+
+## 辺からたわむ液体の幕を描く（Veil）
+
+```ts
+import { createVeil } from "suminagashi/veil";
+
+const veil = createVeil(panel, { edge: "top", fill: "#14181c" });
+veil.pull(80, 0.5); // 辺の中央を 80px 引いてたわませる
+veil.release();     // 表面張力で波打ちながら戻る
+```
+
+コンテナの上下左右（`"top"` / `"bottom"` / `"left"` / `"right"`）から，たわみ・せり出し・波打ちを行う液体膜を描きます．
+
+表9：`createVeil` の主な設定と機能
+
+| 名前 | 内容 |
+| --- | --- |
+| `edge` | 液体膜が生える辺（`"top"` / `"bottom"` / `"left"` / `"right"`） |
+| `fill`，`tension` | 塗りと表面の張り（0〜1，既定は `0.5`）です |
+| `to(progress)`，`set(progress)`，`open()`，`close()` | せり出し割合（0〜1）を動かします／即座に変えます |
+| `pull(amountPx, place)`，`release()`，`push(strength, place)` | 辺の一部を引く／離して波打たせる／波を与えます |
 
 ## 競り合う境界線を描く
 
@@ -152,7 +227,7 @@ tide.push(0); // 1番目の勢力の側から押して波を立てる
 
 投票の競り合いのように，勢力の境目を液体の境界線として描きます．波打っている間も，塗る面積は割合と一致します．優勢な側が変わらない限り，途中で逆転して見えることはありません．3つ以上の勢力や，`axis: "y"` を指定した水位の表示にも使えます．
 
-表6：`createTide` の設定と機能
+表10：`createTide` の設定と機能
 
 | 名前 | 内容 |
 | --- | --- |
@@ -194,7 +269,7 @@ function Stage() {
 
 動きは要素に直接書き込むため，アニメーション中に再レンダリングは起こりません．
 
-表7：フックの一覧
+表11：フックの一覧
 
 | 名前 | 内容 |
 | --- | --- |
@@ -203,6 +278,9 @@ function Stage() {
 | `useFluid(ref, options)` | ref が指す要素の背面に液体を描きます |
 | `useTide(ref, values, options)` | ref が指す要素の背面に境界線を描きます．戻り値の `current` から `push` を呼べます |
 | `useFluidShape(fluid, ref, options)` | 要素を液体に加えます．`bondTo` には ref の一覧を渡します |
+| `useFlow(containerRef, activeRef, options)` | 選択要素間を流れる液体インジケータを描きます |
+| `useRipple(ref, options)` | タップやクリックに反応して広がる有機的な波紋を描きます |
+| `useVeil(ref, progress, options)` | 任意の 4 辺からたわみ・せり出しを行う液体膜を描きます |
 
 Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](docs/frameworks.md) を参照してください．
 
@@ -223,12 +301,15 @@ Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](d
 
 ## 構成
 
-表8：フォルダと役割
+表12：フォルダと役割
 
 | 場所 | 役割 |
 | --- | --- |
 | `src/core` | ばねの計算，要素の動き，ドラッグ，全体で1つだけ動く描画ループ |
 | `src/fluid` | 図形の融合，液体の糸，輪郭の抽出，Canvasへの描画，`animate` との連携 |
+| `src/flow` | タブ・ナビの選択間を流れる液体インジケータ |
+| `src/ripple` | 墨滴・波紋・塗りの有機的フィードバック |
+| `src/veil` | 4 辺からたわみ・せり出しを行う液体膜 |
 | `src/tide` | 勢力の境目を描く，液体の境界線 |
 | `src/react` | React用のフック |
 | `demo` | 手元で操作できるデモ |
@@ -236,7 +317,7 @@ Vue 3・Svelte・OffscreenCanvas での利用レシピは [docs/frameworks.md](d
 
 ## 開発用のコマンド
 
-表9：コマンド
+表13：コマンド
 
 | コマンド | 内容 |
 | --- | --- |

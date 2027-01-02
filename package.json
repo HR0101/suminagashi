@@ -42,6 +42,18 @@
       "types": "./dist/fluid/index.d.ts",
       "import": "./dist/fluid/index.js"
     },
+    "./flow": {
+      "types": "./dist/flow/index.d.ts",
+      "import": "./dist/flow/index.js"
+    },
+    "./ripple": {
+      "types": "./dist/ripple/index.d.ts",
+      "import": "./dist/ripple/index.js"
+    },
+    "./veil": {
+      "types": "./dist/veil/index.d.ts",
+      "import": "./dist/veil/index.js"
+    },
     "./tide": {
       "types": "./dist/tide/index.d.ts",
       "import": "./dist/tide/index.js"
