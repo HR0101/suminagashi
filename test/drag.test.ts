@@ -444,3 +444,35 @@ test("離したことが後から分かった場合も，操作の終わりと�
   runUntilIdle();
   assert.equal(motion.get("x"), 200);
 });
+
+test("要素の外側にある祖先が編集できても，ドラッグは始まる", () => {
+  const { fake, motion } = setup();
+  const outer = new FakeElement();
+  fake.closest = () => outer;
+  dragBy(fake, 20, 0, 3);
+  assert.ok(motion.get("x") > 0);
+  sendPointer(fake, "pointerup", { x: START.x + 60, y: START.y });
+  runUntilIdle();
+});
+
+test("破棄したあとに設定を変えても，要素のスタイルを変えない", () => {
+  const { fake, element } = createElement();
+  const drag = enableDrag(animate(element));
+  drag.dispose();
+  drag.configure({ axis: "x" });
+  assert.equal(fake.style["touchAction"], "");
+});
+
+test("範囲の NaN は制限なしとして扱い，逆転した範囲は入れ替える", () => {
+  const loose = setup({ bounds: { left: Number.NaN, right: 40 } });
+  dragBy(loose.fake, -30, 0, 6);
+  sendPointer(loose.fake, "pointerup", { x: START.x - 180, y: START.y });
+  runUntilIdle();
+  assert.ok(loose.motion.get("x") < -100, `${loose.motion.get("x")}`);
+
+  const swapped = setup({ bounds: { left: 80, right: -20 } });
+  dragBy(swapped.fake, 60, 0, 8);
+  sendPointer(swapped.fake, "pointerup", { x: START.x + 480, y: START.y });
+  runUntilIdle();
+  assert.equal(swapped.motion.get("x"), 80);
+});

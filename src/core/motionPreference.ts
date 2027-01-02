@@ -1,5 +1,7 @@
 // OSの「視差効果を減らす」設定を読む．読み込み時ではなく，最初に必要になったときに調べる．
 
+import { notifyListeners } from "./frameLoop.js";
+
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 let query: MediaQueryList | undefined;
@@ -7,10 +9,7 @@ let cachedMatchMedia: typeof matchMedia | undefined;
 const listeners = new Set<(reduced: boolean) => void>();
 
 function handleQueryChange(): void {
-  const reduced = query?.matches ?? false;
-  for (const listener of [...listeners]) {
-    listener(reduced);
-  }
+  notifyListeners(listeners, query?.matches ?? false);
 }
 
 function getQuery(): MediaQueryList | undefined {

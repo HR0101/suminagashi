@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { animate } from "../src/core/motion.js";
+import { animate, type Motion } from "../src/core/motion.js";
 import { onReducedMotionChange } from "../src/core/motionPreference.js";
 import { SpringValue } from "../src/core/springValue.js";
 import {
@@ -351,4 +351,126 @@ test("set の直後に stop() を呼んでも，新しい位置を登録先に�
   // すでに知らせた位置で止め直しても，重ねては知らせない．
   motion.stop();
   assert.deepEqual(positions, [300]);
+});
+
+test("onUpdate の中で止めて動かし直しても，1フレームに1回だけ進む", () => {
+  const { element } = createElement();
+  const motion = animate(element);
+  motion.to({ x: 100 });
+  advanceFrame();
+  let updateCount = 0;
+  const unsubscribe = motion.onUpdate(() => {
+    // 同じフレームで繰り返してしまう場合も，テストが終わるように上限を設ける．
+    if (++updateCount < 10) {
+      motion.stop();
+      motion.to({ x: 200 });
+    }
+  });
+  advanceFrame();
+  assert.equal(updateCount, 1);
+  unsubscribe();
+  runUntilIdle();
+  assert.equal(motion.get("x"), 200);
+});
+
+test("drive の最後の通知で目標を変えても，新しい目標まで動く", () => {
+  const spring = new SpringValue(0);
+  spring.target = 10;
+  const stopDrive = spring.drive((value) => {
+    if (value === 10) {
+      spring.target = 0;
+    }
+  });
+  runUntilIdle();
+  assert.equal(spring.current, 0);
+  stopDrive();
+});
+
+/** 始まりと終わりの通知を，届いた順に記録する． */
+function recordLifecycle(motion: Motion): string[] {
+  const events: string[] = [];
+  motion.onStart(() => events.push("start"));
+  motion.onComplete(() => events.push("complete"));
+  return events;
+}
+
+test("set だけでは始まりも終わりも知らせず，直後の to では始まりを知らせる", () => {
+  const motion = animate(createElement().element);
+  const events = recordLifecycle(motion);
+  motion.set({ x: 50 });
+  runUntilIdle();
+  assert.deepEqual(events, []);
+
+  motion.set({ x: 0 });
+  motion.to({ x: 100 });
+  motion.to({ x: 120 });
+  assert.deepEqual(events, ["start"]);
+  runUntilIdle();
+  assert.deepEqual(events, ["start", "complete"]);
+});
+
+test("動きを減らす設定の to も，始まりと終わりを1回ずつ知らせる", () => {
+  reducedMotion.matches = true;
+  const motion = animate(createElement().element);
+  const events = recordLifecycle(motion);
+  motion.to({ x: 100 });
+  runUntilIdle();
+  assert.equal(motion.get("x"), 100);
+  assert.deepEqual(events, ["start", "complete"]);
+});
+
+test("途中で保持して静止したまま放しても，次の動きの始まりを知らせる", () => {
+  const motion = animate(createElement().element);
+  const events = recordLifecycle(motion);
+  motion.to({ x: 100 });
+  advanceFrame();
+  motion.setHeld(true);
+  motion.set({ x: motion.get("x") });
+  runUntilIdle();
+  motion.setHeld(false);
+  assert.deepEqual(events, ["start"]);
+  motion.to({ x: 200 });
+  runUntilIdle();
+  assert.deepEqual(events, ["start", "start", "complete"]);
+});
+
+test("破棄したあとに保持をやめても，ほかの処理が付けたスタイルを上書きしない", () => {
+  const { fake, element } = createElement();
+  const motion = animate(element);
+  motion.setHeld(true);
+  assert.equal(fake.style["willChange"], "transform");
+  motion.onDispose(() => {
+    element.style.willChange = "opacity";
+    motion.setHeld(false);
+  });
+  motion.dispose();
+  assert.equal(fake.style["willChange"], "opacity");
+  motion.setHeld(true);
+  motion.setHeld(false);
+  assert.equal(fake.style["willChange"], "opacity");
+});
+
+test("動きを減らす設定の通知先が1つ失敗しても，残りの通知先に届く", () => {
+  const savedMatchMedia = globalThis.matchMedia;
+  const query = Object.assign(new EventTarget(), { matches: true });
+  const received: boolean[] = [];
+  const errorCount = reportedErrors.length;
+  const unsubscribes: (() => void)[] = [];
+  try {
+    globalThis.matchMedia = (() => query) as unknown as typeof matchMedia;
+    unsubscribes.push(
+      onReducedMotionChange(() => {
+        throw new Error("通知先の例外");
+      }),
+      onReducedMotionChange((reduced) => received.push(reduced)),
+    );
+    query.dispatchEvent(new Event("change"));
+  } finally {
+    for (const unsubscribe of unsubscribes) {
+      unsubscribe();
+    }
+    globalThis.matchMedia = savedMatchMedia;
+  }
+  assert.deepEqual(received, [true]);
+  assert.equal(reportedErrors.length, errorCount + 1);
 });
