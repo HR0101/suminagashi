@@ -494,3 +494,55 @@ test("attachLiquidAll：属性だけで，項目や値が必要な型も描け�
   dispose();
   expect(root.querySelectorAll("canvas").length === 0, "Canvasが残っています");
 });
+
+test("21種を同時に動かしても，それぞれの終わりを待て，表示を消しても待ち続けない", async () => {
+  const found = new Map(listLiquidDesigns().map((recipe) => [recipe.pattern, recipe.design]));
+  expect(found.size === 21, `パターンの数: ${found.size}`);
+  const stages = [...found].map(([pattern, design]) => {
+    const stage = createStage();
+    // 値が0の波形は，揺らしても動かない．
+    const data = { value: pattern === "crest" ? 0.5 : undefined, ...getData(pattern) };
+    const attachment = attachLiquid(stage, design, { ...data, autoBind: false });
+    const state = { pattern, stage, attachment, completions: 0 };
+    attachment.onComplete(() => state.completions++);
+    return state;
+  });
+  /** 終わらないものの名前を集める． */
+  const findStuck = async (): Promise<string[]> => {
+    const waiting = new Set(stages.map(({ pattern }) => pattern));
+    const settled = stages.map(async ({ pattern, attachment }) => {
+      if (await attachment.settled()) {
+        waiting.delete(pattern);
+      }
+    });
+    await Promise.race([Promise.all(settled), new Promise((resolve) => setTimeout(resolve, 6000))]);
+    return [...waiting];
+  };
+  await waitFrames(30);
+  stages.forEach((state) => {
+    state.completions = 0;
+    state.attachment.trigger();
+  });
+  const stuck = await findStuck();
+  expect(stuck.length === 0, `終わりません: ${stuck}`);
+  await waitFrames(2);
+  // この2つの trigger は，位置を測り直すだけで何も動かさない．
+  const wrong = stages.filter(
+    ({ pattern, completions }) => completions !== (["fluid", "flow"].includes(pattern) ? 0 : 1),
+  );
+  expect(
+    wrong.length === 0,
+    `知らせた回数: ${wrong.map(({ pattern, completions }) => `${pattern} ${completions}`)}`,
+  );
+
+  stages.forEach(({ attachment }) => attachment.trigger());
+  await waitFrames(3);
+  stages.forEach(({ stage }) => (stage.style.display = "none"));
+  const hidden = await findStuck();
+  expect(hidden.length === 0, `表示を消すと終わりません: ${hidden}`);
+  const results = stages.map(({ attachment }) => {
+    attachment.dispose();
+    return attachment.settled();
+  });
+  expect((await Promise.all(results)).every((isSettled) => !isSettled), "破棄しても true です");
+});

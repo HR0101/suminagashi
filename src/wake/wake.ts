@@ -1,6 +1,7 @@
 // ポインタの連続移動に追従して，墨跡リボンまたは引き寄せられる液滴スポットを要素の背面に描く．
 
 import { placeBackdrop, toLocalPoint, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -112,6 +113,7 @@ export class Wake {
   readonly #context: CanvasRenderingContext2D;
   readonly #backdrop: Backdrop;
   readonly #stopReducedMotionWatch: () => void;
+  readonly #completion = new Completion(() => !this.isActive);
   readonly #nodes: ChainNode[] = [];
   readonly #alpha: SpringValue;
   readonly #scale: SpringValue;
@@ -192,6 +194,7 @@ export class Wake {
       head.y.target = y;
     }
     this.#isEntered = true;
+    this.#completion.hold();
     this.#alpha.target = 1;
     if (isReduced) {
       this.#scale.jumpTo(1);
@@ -207,6 +210,7 @@ export class Wake {
       return;
     }
     this.#isEntered = false;
+    this.#completion.release();
     this.#alpha.target = 0;
     if (this.#isReduced()) {
       this.#scale.jumpTo(1);
@@ -227,6 +231,7 @@ export class Wake {
     this.#alpha.jumpTo(0);
     this.#scale.jumpTo(0);
     this.#collapseChain(this.#pointerX, this.#pointerY);
+    this.#completion.cancel();
     this.#context.clearRect(0, 0, this.#width, this.#height);
   }
 
@@ -277,12 +282,23 @@ export class Wake {
     }
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 航跡を消し，イベント購読・ループ・コンテナのスタイルを元に戻す． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#unbindListeners();

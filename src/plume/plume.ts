@@ -2,6 +2,7 @@
 // 吹き出し首と湧き出し分離（callout / bud）を単一閉パスで描く液体オーバーレイ．
 
 import { measureFrame, placeBackdrop, toLocalRect, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -608,6 +609,10 @@ export class Plume {
   readonly #neck: SpringValue;
   readonly #harmonics: readonly SpringValue[];
   readonly #listeners = new Set<PlumeListener>();
+  readonly #completion = new Completion(
+    () => this.#hasArrived(),
+    () => this.#isWobbling(),
+  );
 
   #panelSource: PlumeTarget | undefined;
   #anchorSource: PlumeAnchor = "center";
@@ -722,7 +727,13 @@ export class Plume {
 
     const wasVisible = this.#isOpen || this.#progress.current > HIDE_EPSILON;
     this.#isOpen = true;
-    if (Boolean(options.immediate) || this.#isReduced()) {
+    const isImmediate = Boolean(options.immediate);
+    if (isImmediate || this.#isReduced()) {
+      if (!isImmediate) {
+        this.#applyMeasured(false);
+        this.#progress.target = 1;
+        this.#completion.beginIfMoving();
+      }
       this.#snapTo(1, this.#style === "bud" ? 0 : 1);
       this.#pinched = this.#style === "bud";
       return;
@@ -732,13 +743,16 @@ export class Plume {
     if (!wasVisible) {
       this.#neck.jumpTo(1);
       this.#pinched = false;
-      this.#injectWobble(0.65);
     } else if (this.#style === "callout") {
       this.#neck.target = 1;
     } else {
       this.#neck.target = this.#progress.current >= PINCH_OFF_PROGRESS ? 0 : 1;
     }
     this.#progress.target = 1;
+    this.#completion.beginIfMoving();
+    if (!wasVisible) {
+      this.#injectWobble(0.65);
+    }
     // すでに開いて静止しているときに起こすと，通知の中から呼ばれたときに止まらなくなる．
     if (!this.#isAtRest()) {
       this.#wake();
@@ -752,7 +766,11 @@ export class Plume {
     }
     this.#isOpen = false;
     this.#pinched = false;
-    if (Boolean(options.immediate) || this.#isReduced()) {
+    const isImmediate = Boolean(options.immediate);
+    if (isImmediate || this.#isReduced()) {
+      if (!isImmediate && this.#progress.current > HIDE_EPSILON) {
+        this.#completion.begin();
+      }
       this.#snapTo(0, 1);
       return;
     }
@@ -763,6 +781,7 @@ export class Plume {
     if (this.#style === "bud" && this.#progress.current < CLOSE_RETRACT_THRESHOLD) {
       this.#neck.target = 1;
     }
+    this.#completion.beginIfMoving();
     this.#wake();
   }
 
@@ -818,6 +837,7 @@ export class Plume {
       return;
     }
     this.#injectWobble(clamp(strength, -MAX_PULSE_STRENGTH, MAX_PULSE_STRENGTH));
+    this.#completion.begin(true);
     this.#wake();
   }
 
@@ -919,12 +939,23 @@ export class Plume {
     };
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 液体を消し，コンテナのスタイル・監視・リスナーをすべて解放する． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#stopReducedWatch();
@@ -960,11 +991,18 @@ export class Plume {
   }
 
   #isAtRest(): boolean {
+    return this.#hasArrived() && !this.#isWobbling();
+  }
+
+  #isWobbling(): boolean {
+    return this.#harmonics.some((h) => !h.isAtRest());
+  }
+
+  #hasArrived(): boolean {
     return (
       this.#progress.isAtRest() &&
       this.#neck.isAtRest() &&
-      this.#geom.every((s) => s.isAtRest()) &&
-      this.#harmonics.every((h) => h.isAtRest())
+      this.#geom.every((s) => s.isAtRest())
     );
   }
 
@@ -1004,15 +1042,17 @@ export class Plume {
 
   #syncTargetUpdate(): void {
     this.#syncObservers();
-    const jump = this.#isReduced() || this.#progress.current <= HIDE_EPSILON;
-    this.#applyMeasured(jump);
-    if (jump) {
-      if (this.#progress.current > HIDE_EPSILON) {
-        this.#draw(0);
-      }
+    const isHidden = this.#progress.current <= HIDE_EPSILON;
+    this.#applyMeasured(isHidden);
+    if (isHidden) {
       return;
     }
-    this.#wake();
+    this.#completion.beginIfMoving();
+    if (this.#isReduced()) {
+      this.#snapReduced();
+    } else {
+      this.#wake();
+    }
   }
 
   #syncObservers(): void {

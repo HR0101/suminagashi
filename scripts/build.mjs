@@ -39,7 +39,7 @@ export const OUTPUT_DIRECTORY = "dist";
 const TARGET = "es2022";
 const BYTES_PER_KILOBYTE = 1024;
 const MAX_CORE_GZIP_BYTES = 7 * BYTES_PER_KILOBYTE;
-const MAX_TOTAL_GZIP_BYTES = 66 * BYTES_PER_KILOBYTE;
+const MAX_TOTAL_GZIP_BYTES = 68 * BYTES_PER_KILOBYTE;
 
 /** 配布用のファイルの内容を作る．isWriting が false なら，書き込まずに内容だけを返す． */
 export async function bundleDistribution({ isWriting }) {

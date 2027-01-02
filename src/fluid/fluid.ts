@@ -9,6 +9,7 @@ import {
   type Backdrop,
   type LocalFrame,
 } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { animate, type Motion } from "../core/motion.js";
 import { onReducedMotionChange } from "../core/motionPreference.js";
@@ -61,6 +62,9 @@ export class Fluid {
   readonly #options: FluidOptions;
   readonly #members = new Map<HTMLElement, Member>();
   #attachment: Attachment | undefined;
+  /** 糸の動き．結び方を変えたあとは，次に描くまで動くかどうかがわからない． */
+  #strandState: "still" | "unknown" | "moving" = "still";
+  readonly #completion = new Completion(() => this.#strandState === "still");
 
   constructor(options: FluidOptions = {}) {
     this.#options = { ...options };
@@ -69,6 +73,7 @@ export class Fluid {
   /** 液体を描く場所を決める．要素の登録は，これより前でも後でもよい． */
   attach(container: HTMLElement): void {
     this.detach();
+    this.#completion.revive();
     const canvas = document.createElement("canvas");
     const surface = new FluidSurface(canvas, this.#options);
     // 大きさの通知は，監視を始めた直後にも1回届く．測定と最初の描画はその中でまとめて行う．
@@ -125,7 +130,7 @@ export class Fluid {
     if (memberA && memberB) {
       overrideBond(memberA, memberB, true);
       this.#attachment?.surface.bond(memberA.shape, memberB.shape);
-      this.#requestDraw();
+      this.#requestStretch();
     }
   }
 
@@ -159,6 +164,8 @@ export class Fluid {
     }
     this.#members.clear();
     this.#attachment?.surface.clear();
+    this.#strandState = "still";
+    this.#completion.cancel();
   }
 
   /** 要素を液体から外す．要素の動きはそのまま残る． */
@@ -189,7 +196,7 @@ export class Fluid {
     }
     Object.assign(current, options);
     this.#attachment?.surface.configure(current);
-    this.#requestDraw();
+    this.#requestStretch();
   }
 
   /**
@@ -218,8 +225,22 @@ export class Fluid {
     }
   }
 
+  /**
+   * 糸の伸び縮みが終わるまで待つ．途中で外したり破棄したりすると false になる．
+   * 要素の動きは対象にしないため，animate の settled で待つ．
+   */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 糸の伸び縮みが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 液体を消し，すべての要素の登録も外す． */
   dispose(): void {
+    this.#completion.dispose();
     for (const member of this.#members.values()) {
       member.unsubscribe();
     }
@@ -233,6 +254,8 @@ export class Fluid {
       return;
     }
     stopTask(this.#draw);
+    this.#strandState = "still";
+    this.#completion.cancel(false);
     this.#attachment.stopReducedMotionWatch();
     this.#attachment.surface.dispose();
     this.#attachment.backdrop.remove();
@@ -260,6 +283,17 @@ export class Fluid {
       .map((other) => other.shape);
   }
 
+  /** 結び方が変わり，糸が動き始めるかもしれないときに呼ぶ． */
+  #requestStretch(): void {
+    if (this.#attachment) {
+      if (this.#strandState === "still") {
+        this.#strandState = "unknown";
+        this.#completion.watch();
+      }
+      this.#requestDraw();
+    }
+  }
+
   #requestDraw(): void {
     if (this.#attachment) {
       startTask(this.#draw, "render");
@@ -279,6 +313,10 @@ export class Fluid {
     }
     // 動きを減らす設定に従うかどうかは，respectReducedMotion を受け取っている surface が判断する．
     const isMoving = surface.step(deltaSeconds);
+    if (surface.hasSkipped || (isMoving && this.#strandState !== "moving")) {
+      this.#completion.begin();
+    }
+    this.#strandState = isMoving ? "moving" : "still";
     surface.draw();
     return isMoving;
   };

@@ -2,6 +2,7 @@
 // ring は位相差付きの粘性回転と確定進捗へのシームレス移行，orb は低次フーリエ閉曲線，shimmer は波打つ墨帯を担当する．
 
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -182,6 +183,10 @@ export class Swirl {
   readonly #detBlend: SpringValue;
   readonly #detStart: SpringValue;
   readonly #detSweep: SpringValue;
+  readonly #completion = new Completion(
+    () => this.#hasArrived(),
+    () => !this.#pulse.isAtRest(),
+  );
 
   #style: SwirlStyle = DEFAULT_STYLE;
   #fill: string | CanvasGradient | CanvasPattern = DEFAULT_FILL;
@@ -257,12 +262,13 @@ export class Swirl {
       return;
     }
     this.#active = true;
+    this.#presence.target = 1;
+    this.#completion.beginIfMoving();
     if (this.#isReduced()) {
       this.#presence.jumpTo(1);
       this.#draw(0);
       return;
     }
-    this.#presence.target = 1;
     this.#wake();
   }
 
@@ -272,6 +278,8 @@ export class Swirl {
       return;
     }
     this.#active = false;
+    this.#presence.target = 0;
+    this.#completion.beginIfMoving();
     if (this.#isReduced()) {
       this.#presence.jumpTo(0);
       this.#pulse.jumpTo(0);
@@ -279,7 +287,6 @@ export class Swirl {
       stopTask(this.#advance);
       return;
     }
-    this.#presence.target = 0;
     this.#wake();
   }
 
@@ -300,6 +307,7 @@ export class Swirl {
       if (this.#isReduced() || inactive) {
         this.#detBlend.jumpTo(0);
         if (this.#active) {
+          this.#completion.begin();
           this.#draw(0);
         }
         return;
@@ -310,6 +318,7 @@ export class Swirl {
       this.#spinAngle = start - this.#wobble * RING_MOD_GAIN * Math.sin(this.#elapsed * RING_CYCLE_RATE);
       this.#detBlend.jumpTo(1);
       this.#detBlend.target = 0;
+      this.#completion.beginIfMoving();
       this.#wake();
       return;
     }
@@ -318,12 +327,16 @@ export class Swirl {
     }
     const clamped = Math.min(Math.max(value, 0), 1);
     const wasNull = this.#progress === null;
+    const isChanged = clamped !== this.#progress;
     this.#progress = clamped;
     if (this.#isReduced() || inactive) {
       this.#detStart.jumpTo(TOP_ANGLE);
       this.#detSweep.jumpTo(clamped * TWO_PI);
       this.#detBlend.jumpTo(1);
       if (this.#active) {
+        if (isChanged) {
+          this.#completion.begin();
+        }
         this.#draw(0);
       }
       return;
@@ -336,6 +349,7 @@ export class Swirl {
       this.#detStart.target = nearestTopAngle(start);
     }
     this.#detSweep.target = clamped * TWO_PI;
+    this.#completion.beginIfMoving();
     this.#wake();
   }
 
@@ -352,6 +366,7 @@ export class Swirl {
       return;
     }
     this.#pulse.velocity += clamped * PULSE_IMPULSE;
+    this.#completion.begin(true);
     this.#wake();
   }
 
@@ -377,12 +392,23 @@ export class Swirl {
     this.#refreshLoop();
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 描画を止め，Observer・リスナー・Canvas を完全に解放する．以後の操作は無害となる． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#visibility?.disconnect();
@@ -445,7 +471,7 @@ export class Swirl {
       return;
     }
     this.#isVisible = visible;
-    if (!visible) {
+    if (!visible && !this.#needsLoop()) {
       stopTask(this.#advance);
       stopTask(this.#draw);
       return;
@@ -475,9 +501,21 @@ export class Swirl {
     }
   }
 
+  /** 回転や揺れなど，動き続ける分は含めない． */
+  #hasArrived(): boolean {
+    const springs = this.#active
+      ? [this.#presence, this.#detBlend, this.#detStart, this.#detSweep]
+      : [this.#presence];
+    return springs.every((spring) => spring.isAtRest());
+  }
+
   #needsLoop(): boolean {
-    if (this.#isDisposed || !this.#isVisible || this.#isReduced()) {
+    if (this.#isDisposed || this.#isReduced()) {
       return false;
+    }
+    if (!this.#isVisible) {
+      // 見えていない間は回さない．途中の動きがあるときだけ，1フレームで行き先の状態にする．
+      return !this.#hasArrived() || !this.#pulse.isAtRest();
     }
     if (!this.#active) {
       return !this.#presence.isAtRest() || this.#presence.current > HIDE_EPSILON;
@@ -491,7 +529,7 @@ export class Swirl {
   }
 
   #wake(): void {
-    if (!this.#isDisposed && this.#isVisible) {
+    if (!this.#isDisposed) {
       startTask(this.#advance, "update");
     }
   }
@@ -528,10 +566,10 @@ export class Swirl {
   }
 
   readonly #advance: FrameTask = (deltaSeconds) => {
-    if (this.#isDisposed || !this.#isVisible) {
+    if (this.#isDisposed) {
       return false;
     }
-    if (this.#isReduced()) {
+    if (this.#isReduced() || !this.#isVisible) {
       this.#snapReduced();
       startTask(this.#draw, "render");
       return false;

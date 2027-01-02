@@ -1,5 +1,6 @@
 // 要素の背面（または前面）にCanvasを1枚置く．すべてのパターンから使う．
 
+import { Completion } from "./completion.js";
 import { startTask, stopTask, type FrameTask } from "./frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "./motionPreference.js";
 import { toSpring, type SpringConfig } from "./springSolver.js";
@@ -179,10 +180,17 @@ export function mergeOptions<Options extends { spring?: Partial<SpringConfig> | 
 export interface InkStageHooks {
   /** 値を1フレーム分進める．まだ動きが残っている間は true を返す． */
   step(deltaSeconds: number): boolean;
-  /** 動きを減らす設定のときに呼ばれる．途中の動きを省き，行き先の状態にする． */
-  settle(): void;
+  /**
+   * 動きを減らす設定のときと，見えていないときに呼ばれる．途中の動きを省き，行き先の状態にする．
+   * isHidden は，見えていないときに true になる．
+   */
+  settle(isHidden: boolean): void;
   /** これ以上，描き直す必要がないかどうか． */
   isSettled(): boolean;
+  /** 指示した行き先に着いたかどうか．isSettled と違うときだけ渡す． */
+  hasArrived?(): boolean;
+  /** 揺れが残っているかどうか．揺らすこと自体を指示できるパターンだけが渡す． */
+  isSwaying?(): boolean;
   /** 消去済みのCanvasに描く．座標の単位は，CanvasのCSS上の大きさと同じ px． */
   draw(context: CanvasRenderingContext2D, width: number, height: number): void;
   /** 大きさが変わり，描き直す直前に呼ばれる． */
@@ -208,6 +216,11 @@ export class InkStage {
   readonly #context: CanvasRenderingContext2D;
   readonly #hooks: InkStageHooks;
   readonly #backdrop: Backdrop;
+  /** 指示した動きの終わりを知らせる役． */
+  readonly completion = new Completion(
+    () => this.#hooks.hasArrived?.() ?? this.#hooks.isSettled(),
+    () => this.#hooks.isSwaying?.() ?? false,
+  );
   readonly #isPinned: boolean;
   readonly #isRounded: boolean;
   #visibility: IntersectionObserver | undefined;
@@ -291,6 +304,19 @@ export class InkStage {
     this.#canvas.style.zIndex = LAYER_ORDER[layer];
   }
 
+  /**
+   * 指示を受けて行き先を変えたあとに呼ぶ．update に加えて，動きの終わりを待てるようにする．
+   * @param isSway 揺らすこと自体が指示のときに true を渡す．
+   */
+  move(isSway = false): void {
+    if (isSway) {
+      this.completion.begin(true);
+    } else {
+      this.completion.beginIfMoving();
+    }
+    this.update();
+  }
+
   /** 値や行き先を変えたあとに呼ぶ．動きが残っていればループを始め，なければ1回だけ描く． */
   update(): void {
     if (this.#isDisposed) {
@@ -298,9 +324,11 @@ export class InkStage {
     }
     // 描画ループを使えない環境でも，行き先の状態だけは描く．
     if (prefersReducedMotion() || typeof requestAnimationFrame !== "function") {
-      this.#hooks.settle();
+      this.#hooks.settle(!this.#isVisible);
     }
-    this.#isRunning = this.#isVisible && !this.#hooks.isSettled();
+    // 見えていなくても1フレームは動かし，その中で行き先の状態にする．表示と同時に指示を受けたときは，
+    // 見えたという知らせがあとから届くため，ここで済ませると，見えるはずの動きまで省いてしまう．
+    this.#isRunning = !this.#hooks.isSettled();
     if (this.#isRunning) {
       startTask(this.#advance, "render");
     } else {
@@ -325,6 +353,7 @@ export class InkStage {
       return;
     }
     this.#isDisposed = true;
+    this.completion.dispose();
     this.#isRunning = false;
     stopTask(this.#advance);
     this.#forgetPreference?.();
@@ -364,7 +393,7 @@ export class InkStage {
   }
 
   readonly #advance: FrameTask = (deltaSeconds) => {
-    const isMoving = this.#hooks.step(deltaSeconds);
+    const isMoving = this.#isVisible ? this.#hooks.step(deltaSeconds) : this.#skipToEnd();
     if (this.#isDisposed) {
       return false;
     }
@@ -372,9 +401,15 @@ export class InkStage {
       this.#fit();
     }
     this.#draw();
-    this.#isRunning = isMoving || !this.#hooks.isSettled();
+    this.#isRunning = this.#isVisible && (isMoving || !this.#hooks.isSettled());
     return this.#isRunning;
   };
+
+  /** 見えていない間の動きを省く．続きの動きは残らない． */
+  #skipToEnd(): boolean {
+    this.#hooks.settle(true);
+    return false;
+  }
 
   readonly #handleScroll = (): void => {
     this.#pin();

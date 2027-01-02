@@ -44,18 +44,25 @@ test("Well: 閉じた状態から開くと，範囲は最初から対象の位�
   });
 });
 
-test("Well: 見えない間は止まり，見えると続きから動き，破棄したあとの指示は無視する", () => {
+test("Well: 見えなくなると行き先の状態まで進めて止まり，破棄したあとの指示は無視する", () => {
   withDom((dom) => {
     const container = createMockElement(400, 300);
     const well = createWell(asElement(container));
     well.focusRect({ x: 40, y: 50, width: 120, height: 44 });
+    advanceFrame();
+    assert.ok(well.getSnapshot().depth < 1);
     dom.triggerIntersect(false);
+    assert.ok(runUntilIdle() <= 2, "見えない間に動き続けています");
     assert.equal(well.getSnapshot().active, false);
-    assert.equal(countPendingFrames(), 0);
+    assert.equal(well.getSnapshot().depth, 1);
     dom.triggerIntersect(true);
-    assert.equal(well.getSnapshot().active, true);
-    runUntilIdle();
+    assert.equal(countPendingFrames(), 0, "戻っても，続きの動きは残らない");
+    // 表示と同時に指示を受けると，見えたという知らせがあとから届く．
+    dom.triggerIntersect(false);
     well.clear();
+    dom.triggerIntersect(true);
+    advanceFrame();
+    assert.ok(well.getSnapshot().depth > 0, "見えているのに，動きが省かれました");
     assert.equal(well.getSnapshot().open, false);
     runUntilIdle();
     assert.equal(well.getSnapshot().depth, 0);

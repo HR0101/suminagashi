@@ -93,6 +93,8 @@ export class Seam {
       settle: () => this.#settle(),
       isSettled: () =>
         this.#ratio.isAtRest() && this.#deflection.isAtRest() && this.#focus.isAtRest(),
+      hasArrived: () => this.#ratio.isAtRest(),
+      isSwaying: () => !this.#deflection.isAtRest(),
       draw: (context, width, height) => this.#draw(context, width, height),
     });
     this.#stage.start();
@@ -107,7 +109,7 @@ export class Seam {
     if (!this.#isHeld) {
       this.#focus.target = clampFinite(focus, 0, 1, 0.5);
     }
-    this.#stage.update();
+    this.#stage.move();
   }
 
   /** 境目を引いてたわませる（px）．release を呼ぶまで，たわんだまま保つ． */
@@ -116,6 +118,7 @@ export class Seam {
       return;
     }
     this.#isHeld = true;
+    this.#stage.completion.hold();
     this.#deflection.target = this.#limitDeflection(deflectionPx);
     this.#focus.target = clampFinite(focus, 0, 1, 0.5);
     this.#stage.update();
@@ -126,9 +129,15 @@ export class Seam {
     if (this.#stage.isDisposed) {
       return;
     }
+    const wasHeld = this.#isHeld;
     this.#isHeld = false;
     this.#deflection.target = 0;
-    this.#stage.update();
+    if (wasHeld) {
+      this.#stage.completion.release();
+      this.#stage.move(true);
+    } else {
+      this.#stage.update();
+    }
   }
 
   /** 境目を軽くはじいて震わせる．位置は変わらない． */
@@ -138,7 +147,7 @@ export class Seam {
     }
     this.#deflection.velocity += PUSH_SPEED * clampFinite(strength, -4, 4, 1);
     this.#focus.target = clampFinite(focus, 0, 1, 0.5);
-    this.#stage.update();
+    this.#stage.move(true);
   }
 
   /** 見た目の設定を変える．省いた項目は今の値のまま残り，undefined を渡した項目は既定に戻る． */
@@ -163,6 +172,16 @@ export class Seam {
       deflection: this.#deflection.current,
       active: this.#stage.isRunning,
     };
+  }
+
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#stage.completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#stage.completion.onComplete(listener);
   }
 
   /** 描くのをやめ，要素のスタイルを元に戻す．以後の指示は無視される． */

@@ -99,8 +99,9 @@ export class Drip {
     this.#applyLook(options);
     this.#stage = new InkStage(container, {
       step: (deltaSeconds) => this.#step(deltaSeconds),
-      settle: () => this.#landAll(),
+      settle: (isHidden) => (isHidden ? this.#removeAll() : this.#landAll()),
       isSettled: () => this.#isSettled(),
+      hasArrived: () => !this.#hasDrops(),
       draw: (context, width, height) => this.#draw(context, width, height),
     });
     this.#stage.start();
@@ -121,7 +122,7 @@ export class Drip {
     slot.radius = this.#radius;
     slot.age = 0;
     slot.duration = this.#traceDuration;
-    this.#stage.update();
+    this.#stage.move();
   }
 
   /** 入力中を示す3つの点を，出すか消すかを切り替える． */
@@ -139,9 +140,8 @@ export class Drip {
       return;
     }
     this.#isTyping = false;
-    for (const slot of this.#slots) {
-      slot.isActive = false;
-    }
+    this.#removeAll();
+    this.#stage.completion.cancel();
     this.#stage.update();
   }
 
@@ -163,10 +163,21 @@ export class Drip {
     };
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#stage.completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#stage.completion.onComplete(listener);
+  }
+
   /** 描くのをやめ，要素のスタイルを元に戻す．以後の指示は無視される． */
   dispose(): void {
-    this.clear();
     this.#stage.dispose();
+    this.#isTyping = false;
+    this.#removeAll();
   }
 
   #applyLook(changes: DripOptions): void {
@@ -197,12 +208,22 @@ export class Drip {
   /** 動きを減らす設定では，点を揺らさずに出したままにする．雫の跡は，時間がたてば消す． */
   #isSettled(): boolean {
     const isSwaying = this.#isTyping && !prefersReducedMotion();
-    return !isSwaying && !this.#slots.some((slot) => slot.isActive);
+    return !isSwaying && !this.#hasDrops();
+  }
+
+  #hasDrops(): boolean {
+    return this.#slots.some((slot) => slot.isActive);
   }
 
   #landAll(): void {
     for (const slot of this.#slots) {
       slot.isLanded = true;
+    }
+  }
+
+  #removeAll(): void {
+    for (const slot of this.#slots) {
+      slot.isActive = false;
     }
   }
 

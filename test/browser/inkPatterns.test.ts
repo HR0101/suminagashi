@@ -5,6 +5,7 @@ import { createCrest } from "../../src/crest/index.js";
 import { createDrip, type DripStyle } from "../../src/drip/index.js";
 import { createLens } from "../../src/lens/index.js";
 import { createSeam } from "../../src/seam/index.js";
+import { createSwirl } from "../../src/swirl/index.js";
 import { createWeir } from "../../src/weir/index.js";
 import { createWell } from "../../src/well/index.js";
 import {
@@ -773,4 +774,96 @@ test("墨の8種は，動きを減らす設定でも止まり，破棄すると�
       await window.setReducedMotion(false);
     }
   }
+});
+
+test("Blot: covered が終わった時点で，起点や縁の揺れによらず隅まで覆っていて，まだ静止していない", async () => {
+  const origins = [{ x: 0.5, y: 0.5 }, { x: 0, y: 0 }, { x: 0.9, y: 0.1 }, { x: 1, y: 0.5 }];
+  for (const style of ["bleed", "iris", "wash"] as const) {
+    const box = createBox(BOX);
+    const blot = createBlot(box, { style, fill: "#000", irregularity: 0.25 });
+    for (const origin of origins) {
+      const label = `${style} (${origin.x}, ${origin.y})`;
+      blot.spread(origin);
+      expect(await blot.covered(), `${label}: 覆い終わりを待てません`);
+      const share = measureShare((alpha) => alpha > 250);
+      expect(share === 1, `${label}: 覆った割合 ${share}`);
+      expect(style === "wash" || isLoopRunning(), `${label}: 静止するまで待っています`);
+      expect(await blot.settled(), `${label}: 静止を待てません`);
+      blot.retract();
+      expect(!(await blot.covered()), `${label}: 縮めているのに覆ったと答えました`);
+      await waitUntilIdle();
+    }
+    blot.dispose();
+    box.remove();
+  }
+});
+
+test("途中で画面外に出ると結果まで進み，戻っても続きの動きを見せない", async () => {
+  const box = createBox(BOX);
+  createBox("height:3000px");
+  const blot = createBlot(box, { fill: "#000" });
+  await waitUntilIdle();
+  let completions = 0;
+  blot.onComplete(() => completions++);
+  blot.spread();
+  await waitFrames(4);
+  const { progress } = blot.getSnapshot();
+  expect(progress > 0 && progress < 1, `画面外に出す前の進み具合: ${progress}`);
+  window.scrollTo(0, 2000);
+  expect(await blot.settled(), "画面外で待ち続けています");
+  await waitUntilIdle();
+  expect(blot.getSnapshot().progress === 1, `画面外での進み具合: ${blot.getSnapshot().progress}`);
+  window.scrollTo(0, 0);
+  await waitFrames(4);
+  expect(!isLoopRunning(), "戻ったあとに動いています");
+  expect(measureShare((alpha) => alpha > 250) === 1, "戻ったときに覆われていません");
+  expect(completions === 1, `知らせた回数: ${completions}`);
+  blot.dispose();
+  box.remove();
+
+  const ring = createBox("width:80px;height:80px;margin:20px");
+  document.body.prepend(ring);
+  const swirl = createSwirl(ring, { progress: 0.1 });
+  await waitUntilIdle();
+  swirl.setProgress(0.9);
+  await waitFrames(4);
+  window.scrollTo(0, 2000);
+  expect(await swirl.settled(), "Swirl: 画面外で待ち続けています");
+  swirl.setProgress(null);
+  expect(await swirl.settled(), "Swirl: 画面外での指示を待ち続けています");
+  await waitFrames(4);
+  expect(!isLoopRunning(), "Swirl: 見えないのに回っています");
+  window.scrollTo(0, 0);
+  await waitFrames(6);
+  expect(isLoopRunning(), "Swirl: 戻っても回りません");
+  swirl.dispose();
+});
+
+test("見えたのと同時に指示しても，動きが省かれない", async () => {
+  createBox("height:2000px");
+  const box = createBox(BOX);
+  const blot = createBlot(box, { fill: "#000" });
+  await waitUntilIdle();
+  const seen: number[] = [];
+  // 利用者の監視と液体の監視のどちらが先に呼ばれても，同じように動く必要がある．
+  const observer = new IntersectionObserver(([entry]) => {
+    if (entry!.isIntersecting) {
+      blot.spread();
+    }
+  });
+  observer.observe(box);
+  await waitFrames(3);
+  box.scrollIntoView();
+  for (let frame = 0; frame < 12; frame++) {
+    await waitFrames(1);
+    seen.push(blot.getSnapshot().progress);
+  }
+  observer.disconnect();
+  expect(
+    seen.some((progress) => progress > 0.02 && progress < 0.9),
+    `途中の絵がありません: ${seen.map((progress) => progress.toFixed(2))}`,
+  );
+  expect(await blot.settled(), "静止を待てません");
+  blot.dispose();
+  window.scrollTo(0, 0);
 });

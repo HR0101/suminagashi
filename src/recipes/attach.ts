@@ -96,6 +96,10 @@ export interface LiquidAttachment {
   update(changes: LiquidChanges): void;
   /** trigger や操作による変化を取り消し，最後に渡したデータの状態に戻す． */
   clear(): void;
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean>;
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void;
   /** 連動と描画をやめ，要素を元に戻す．何度呼んでもよい． */
   dispose(): void;
 }
@@ -678,6 +682,8 @@ function driveWake({ element, style, fill, isBound }: DriverContext): LiquidDriv
     instance: wake,
     pulse() {
       elapsedSeconds = 0;
+      // 直後に settled を呼ばれても待てるよう，最初の位置はすぐに置く．
+      sweep(0);
       startTask(sweep);
     },
     reset() {
@@ -895,6 +901,8 @@ export function attachLiquid(
         driver.reset(data);
       }
     },
+    settled: () => driver.instance.settled(),
+    onComplete: (listener) => driver.instance.onComplete(listener),
     dispose() {
       if (!isDisposed) {
         isDisposed = true;

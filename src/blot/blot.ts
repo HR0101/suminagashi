@@ -1,6 +1,7 @@
 // 指定した位置から墨が広がり，要素を覆う・現す遷移や，墨の染みを描く．
 
 import { InkStage, clampFinite, mergeOptions, type CanvasLayer } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { toSpring, type SpringConfig } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
 
@@ -50,6 +51,12 @@ const CONTOUR_SEGMENTS = 48;
 const STAMP_SCALE = 0.52;
 // 輪郭は線分で近似するため，円より少し内側を通る．その分だけ大きく描く．
 const COVER_MARGIN = 1.02;
+// 大きめに描く分だけ，広がりきる前に隅まで届く．線分で近似した輪郭が，円の内側を通る分は差し引く．
+const COVERED_PROGRESS = 1 / (COVER_MARGIN * Math.cos(Math.PI / CONTOUR_SEGMENTS));
+// "wash" は濃さも一緒に変わるため，濃くなりきるまで下が透けて見える．
+const COVERED_WASH_PROGRESS = 1 - PROGRESS_REST.restDistance;
+// これより弾むばねでは，一度覆ったあとに縁が戻って隅が見えるため，静止するまで待つ．
+const MIN_STEADY_DAMPING = 0.75;
 
 /** 起点から最も遠い隅までの距離． */
 export function computeCoverRadius(width: number, height: number, origin: BlotOrigin): number {
@@ -75,6 +82,8 @@ export class Blot {
   #isReveal = false;
   #origin: BlotOrigin;
   #irregularity = DEFAULT_IRREGULARITY;
+  /** covered で待っている間だけ見張る． */
+  readonly #cover = new Completion(() => this.#isCovered() || !this.#willCover());
 
   constructor(container: HTMLElement, options: BlotOptions = {}) {
     this.#applyLook(options);
@@ -120,7 +129,7 @@ export class Blot {
       return;
     }
     this.#progress.target = clampFinite(progress, 0, 1, 0);
-    this.#stage.update();
+    this.#stage.move();
   }
 
   /** 広がり始める位置を変える． */
@@ -155,8 +164,30 @@ export class Blot {
     };
   }
 
+  /**
+   * 墨が要素全体を覆うまで待つ．静止するまで待つ settled より早く終わるため，覆った裏で画面を切り替えられる．
+   * 途中で縮めたとき，破棄したとき，全体を覆わない使い方（style が "stamp"，または reveal）では false になる．
+   */
+  async covered(): Promise<boolean> {
+    if (this.#willCover() && !this.#isCovered()) {
+      this.#cover.begin();
+    }
+    return (await this.#cover.settled()) && this.#willCover() && this.#isCovered();
+  }
+
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#stage.completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#stage.completion.onComplete(listener);
+  }
+
   /** 描くのをやめ，要素のスタイルを元に戻す．以後の指示は無視される． */
   dispose(): void {
+    this.#cover.dispose();
     this.#stage.dispose();
   }
 
@@ -171,6 +202,21 @@ export class Blot {
 
   get #isStamp(): boolean {
     return this.#style === "stamp" && !this.#isReveal;
+  }
+
+  get #coveredProgress(): number {
+    return this.#style === "wash" ? COVERED_WASH_PROGRESS : COVERED_PROGRESS;
+  }
+
+  #willCover(): boolean {
+    const isCovering = !this.#isReveal && this.#style !== "stamp";
+    return isCovering && this.#progress.target >= this.#coveredProgress;
+  }
+
+  #isCovered(): boolean {
+    const { dampingRatio } = toSpring(this.#options.spring ?? {});
+    const isSteady = dampingRatio >= MIN_STEADY_DAMPING || this.#progress.isAtRest();
+    return isSteady && this.#progress.current >= this.#coveredProgress;
   }
 
   #resolveLayer(): CanvasLayer {

@@ -90,6 +90,7 @@ export class FluidSurface {
   #onMerge: ((shapeA: FluidShape, shapeB: FluidShape) => void) | undefined;
   #onTear: ((shapeA: FluidShape, shapeB: FluidShape) => void) | undefined;
   #respectsReducedMotion = true;
+  #hasSkipped = false;
   #isDisposed = false;
   readonly #scene: FluidScene = { shapes: [], strands: [], strandCount: 0, blendRange: 0 };
   readonly #bondSettings: BondSettings = { mergeDistance: 0, tearDistance: 0 };
@@ -241,9 +242,10 @@ export class FluidSurface {
       return false;
     }
     if (this.#respectsReducedMotion && prefersReducedMotion()) {
-      this.settle();
+      this.#hasSkipped = this.settle();
       return false;
     }
+    this.#hasSkipped = false;
     let isMoving = false;
     for (const bond of this.#bonds) {
       const wasJoined = bond.isJoined;
@@ -253,16 +255,23 @@ export class FluidSurface {
     return isMoving;
   }
 
-  /** 糸の動きを省き，今の配置で静止したときの状態にする． */
-  settle(): void {
+  /** 直前の step で，動きを減らす設定のために，糸の伸び縮みを省いたかどうか． */
+  get hasSkipped(): boolean {
+    return this.#hasSkipped;
+  }
+
+  /** 糸の動きを省き，今の配置で静止したときの状態にする．糸の長さが変わった場合は true を返す． */
+  settle(): boolean {
     if (this.#isDisposed) {
-      return;
+      return false;
     }
+    let hasMoved = false;
     for (const bond of this.#bonds) {
       const wasJoined = bond.isJoined;
-      bond.settle(this.#bondSettings);
+      hasMoved = bond.settle(this.#bondSettings) || hasMoved;
       this.#notifyJoinChange(bond, wasJoined);
     }
+    return hasMoved;
   }
 
   /** 表示サイズ（px）に合わせて描画領域を作り直す．変わっていなければ何もしない． */

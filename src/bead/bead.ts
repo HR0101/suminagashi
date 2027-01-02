@@ -2,6 +2,7 @@
 // 先行位置と追従位置の 2 つのばねと表面張力振動のばねを組み合わせ，格子を使わず解析パスで描画する．
 
 import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import { Completion } from "../core/completion.js";
 import { notifyListeners, startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -121,6 +122,10 @@ export class Bead {
   readonly #tail: SpringValue;
   readonly #surface: SpringValue;
   readonly #listeners = new Set<BeadListener>();
+  readonly #completion = new Completion(
+    () => this.#head.isAtRest() && this.#tail.isAtRest(),
+    () => !this.#surface.isAtRest(),
+  );
   #style: BeadStyle = DEFAULT_STYLE;
   #axis: BeadAxis = DEFAULT_AXIS;
   #appliedAxis: BeadAxis | undefined;
@@ -188,6 +193,7 @@ export class Bead {
         this.#tail.current !== clamped ||
         this.#surface.current !== 0;
       if (needsJump) {
+        this.#completion.begin();
         this.set(clamped);
       }
       return;
@@ -196,6 +202,7 @@ export class Bead {
     if (delta === 0) {
       return;
     }
+    this.#completion.begin();
     this.#head.target = clamped;
     this.#tail.target = clamped;
     this.#pendingImpact = delta;
@@ -244,6 +251,7 @@ export class Bead {
       return;
     }
     this.#surface.velocity += strength * SURFACE_NUDGE_IMPULSE;
+    this.#completion.begin(true);
     this.#wake();
   }
 
@@ -309,12 +317,23 @@ export class Bead {
     };
   }
 
+  /** 指示した動きが終わるまで待つ．途中で破棄されると false になる． */
+  settled(): Promise<boolean> {
+    return this.#completion.settled();
+  }
+
+  /** 指示した動きが終わるたびに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  onComplete(listener: () => void): () => void {
+    return this.#completion.onComplete(listener);
+  }
+
   /** 描画を消し，コンテナのスタイルと監視を元に戻す．以後の操作は無視される． */
   dispose(): void {
     if (this.#isDisposed) {
       return;
     }
     this.#isDisposed = true;
+    this.#completion.dispose();
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#stopReducedMotionWatch();
