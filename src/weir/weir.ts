@@ -83,7 +83,7 @@ export class Weir {
       isSettled: () => this.#levels.every((level) => level.isAtRest()),
       draw: (context, width, height) => this.#draw(context, width, height),
     });
-    this.#stage.refresh();
+    this.#stage.start();
   }
 
   /** 値の列を変える．空の配列を渡すと，何も描かなくなる． */

@@ -16,6 +16,11 @@ const MAX_DELTA_SECONDS = 0.064;
 
 const updateTasks = new Set<FrameTask>();
 const renderTasks = new Set<FrameTask>();
+// 今の段階で実行し終えた処理．毎フレーム作り直さずに使い回す．
+const finishedTasks = new Set<FrameTask>();
+let runningTask: FrameTask | undefined;
+// 実行中の処理が，自分自身を始め直したかどうか．
+let hasRestarted = false;
 let frameId = 0;
 let lastTimestamp = 0;
 let isVisibilityListenerBound = false;
@@ -70,17 +75,40 @@ function bindVisibilityListener(): void {
   }
 }
 
+/**
+ * 1つの段階の処理を順に実行する．
+ * 途中で始まった処理も同じフレームで実行するため，写しを作らずに登録先をそのままたどる．
+ * 途中で止めて始め直すと登録先の末尾に移り，もう一度たどり着くが，同じフレームで2回は実行しない．
+ */
 function runTasks(tasks: Set<FrameTask>, deltaSeconds: number): void {
-  for (const task of tasks) {
-    let isMoving = false;
-    try {
-      isMoving = task(deltaSeconds);
-    } catch (error) {
-      reportTaskError(error);
+  try {
+    for (const task of tasks) {
+      if (finishedTasks.has(task)) {
+        continue;
+      }
+      finishedTasks.add(task);
+      if (!runTask(task, deltaSeconds)) {
+        tasks.delete(task);
+      }
     }
-    if (!isMoving) {
-      tasks.delete(task);
-    }
+  } finally {
+    // 例外の報告そのものが失敗しても，次のフレームに記録を残さない．
+    finishedTasks.clear();
+  }
+}
+
+/** 処理を1回実行し，次のフレームも続けるかどうかを返す． */
+function runTask(task: FrameTask, deltaSeconds: number): boolean {
+  runningTask = task;
+  hasRestarted = false;
+  try {
+    // 静止したと答えても，その中で次の動きを始めていれば続ける．
+    return task(deltaSeconds) || hasRestarted;
+  } catch (error) {
+    reportTaskError(error);
+    return false;
+  } finally {
+    runningTask = undefined;
   }
 }
 
@@ -104,6 +132,7 @@ function stopLoopIfEmpty(): void {
 
 /**
  * 処理をループに加える．既に加わっている場合や，描画フレームのない環境では何もしない．
+ * 実行中の処理が自分自身を渡した場合は，false を返しても次のフレームまで続ける．
  * @param task 毎フレーム実行するコールバック．継続する間は true を返す．
  * @param phase 実行段階．`"update"` のあとに `"render"` が実行される．
  */
@@ -112,6 +141,9 @@ export function startTask(task: FrameTask, phase: FramePhase = "update"): void {
     return;
   }
   bindVisibilityListener();
+  if (task === runningTask) {
+    hasRestarted = true;
+  }
   (phase === "update" ? updateTasks : renderTasks).add(task);
   if (frameId === 0) {
     lastTimestamp = readNow();
@@ -124,6 +156,9 @@ export function startTask(task: FrameTask, phase: FramePhase = "update"): void {
  * @param task 解除するコールバック．
  */
 export function stopTask(task: FrameTask): void {
+  if (task === runningTask) {
+    hasRestarted = false;
+  }
   updateTasks.delete(task);
   renderTasks.delete(task);
   stopLoopIfEmpty();

@@ -34,6 +34,7 @@ async function runFile(browser, name) {
     }
   });
   await page.exposeFunction("sendMouse", (action, ...values) => page.mouse[action](...values));
+  await page.exposeFunction("sendKey", (key) => page.keyboard.press(key));
   await page.exposeFunction("setReducedMotion", (isReduced) =>
     page.emulateMedia({ reducedMotion: isReduced ? "reduce" : "no-preference" }),
   );

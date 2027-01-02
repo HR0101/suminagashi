@@ -99,7 +99,7 @@ export class Drip {
       isSettled: () => this.#isSettled(),
       draw: (context, width, height) => this.#draw(context, width, height),
     });
-    this.#stage.refresh();
+    this.#stage.start();
   }
 
   /** 横の位置（左端が0，右端が1）から1滴を落とす．同時に描くのは8滴までで，超えると古いものから消える． */

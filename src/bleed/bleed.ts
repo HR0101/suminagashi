@@ -1,6 +1,12 @@
 // 文章の行に沿って墨が滲む，ハイライト・下線・打ち消し・黒塗りを描く．
 
-import { InkStage, clampFinite, toLocalPoint, type CanvasLayer } from "../core/backdrop.js";
+import {
+  InkStage,
+  clampFinite,
+  toLocalRect,
+  type CanvasLayer,
+  type LocalFrame,
+} from "../core/backdrop.js";
 import { DEFAULT_SPRING, type SpringConfig } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
 
@@ -101,17 +107,16 @@ function* listPieces(target: HTMLElement): Generator<DOMRect> {
 
 /** 文章を行に分け，コンテナの中での範囲を求める．半透明の色が濃くならないよう，同じ行は1つにまとめる． */
 export function collectLineRects(
-  container: HTMLElement,
+  frame: LocalFrame,
   target: HTMLElement,
   maxRects: number,
 ): BleedRect[] {
-  const origin = toLocalPoint(container, 0, 0);
   const lines: MutableRect[] = [];
-  for (const { left, top, width, height } of listPieces(target)) {
-    if (width < MIN_RECT_SIZE || height < MIN_RECT_SIZE) {
+  for (const rect of listPieces(target)) {
+    const piece = toLocalRect(frame, rect);
+    if (piece.width < MIN_RECT_SIZE || piece.height < MIN_RECT_SIZE) {
       continue;
     }
-    const piece = { x: left + origin.x, y: top + origin.y, width, height };
     const line = lines.at(-1);
     if (line && isSameLine(line, piece)) {
       extendLine(line, piece);
@@ -152,7 +157,6 @@ function toLayer(style: BleedStyle): CanvasLayer {
 
 /** 文章の行に沿って墨が滲む表現． */
 export class Bleed {
-  readonly #container: HTMLElement;
   readonly #target: HTMLElement;
   readonly #stage: InkStage;
   readonly #progress: SpringValue;
@@ -165,7 +169,6 @@ export class Bleed {
   #rects: BleedRect[] = [];
 
   constructor(container: HTMLElement, options: BleedOptions = {}) {
-    this.#container = container;
     this.#target = options.target ?? container;
     this.#style = options.style ?? "marker";
     this.#fill = options.fill;
@@ -188,7 +191,7 @@ export class Bleed {
       },
       { layer: toLayer(this.#style), isPinned: true },
     );
-    this.#stage.refresh();
+    this.#stage.start();
   }
 
   /** 滲みの進捗（0〜1）を変える． */
@@ -246,7 +249,7 @@ export class Bleed {
   }
 
   #measure(): void {
-    this.#rects = collectLineRects(this.#container, this.#target, this.#maxRects);
+    this.#rects = collectLineRects(this.#stage.measureFrame(), this.#target, this.#maxRects);
   }
 
   #draw(context: CanvasRenderingContext2D): void {
@@ -279,11 +282,13 @@ export class Bleed {
     // 黒塗りの縁が内側へ揺れると文字の上下が見えるため，外側にだけ揺らす．
     const wobble = this.#roughness * 0.45 * (this.#style === "redact" ? Math.abs(wave) : wave);
     const bulge = this.#roughness * 0.6 * (1 - progress);
+    // 細い線では，先端の上下が入れ替わらないように，丸める量を帯の半分までにする．
+    const taper = Math.min(bulge * 0.3, (bottom - top) / 2);
 
     context.beginPath();
     context.moveTo(left, top);
-    context.quadraticCurveTo(middleX, top - wobble, right, top + bulge * 0.3);
-    context.quadraticCurveTo(right + bulge, (top + bottom) / 2, right, bottom - bulge * 0.3);
+    context.quadraticCurveTo(middleX, top - wobble, right, top + taper);
+    context.quadraticCurveTo(right + bulge, (top + bottom) / 2, right, bottom - taper);
     context.quadraticCurveTo(middleX, bottom + wobble, left, bottom);
     context.closePath();
     context.fill();

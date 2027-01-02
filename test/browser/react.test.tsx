@@ -10,7 +10,9 @@ import {
   useBlot,
   useBridge,
   useBrim,
+  useCrest,
   useDrag,
+  useDrip,
   useFluid,
   useFluidShape,
   useLens,
@@ -28,6 +30,8 @@ import {
 } from "../../src/react/index.js";
 import type { Bleed } from "../../src/bleed/index.js";
 import type { Blot } from "../../src/blot/index.js";
+import type { Crest } from "../../src/crest/index.js";
+import type { Drip } from "../../src/drip/index.js";
 import type { Flow } from "../../src/flow/index.js";
 import type { Lens } from "../../src/lens/index.js";
 import type { LiquidAttachment } from "../../src/recipes/index.js";
@@ -571,4 +575,182 @@ testReact("useLiquid は，値と項目が変わると続けて動き，名前�
   root.unmount();
   await waitFrames(3);
   expect(document.querySelector("canvas") === null && !isLoopRunning(), "片付けが終わっていない");
+});
+
+testReact("usePlume は，閉じると同時にパネルとアンカーが外れても，その場所で縮む", async (mount) => {
+  let update = (_isOpen: boolean): void => {};
+  let plume: Handle<Plume> | undefined;
+  function Popover(): ReactElement {
+    const stage = useRef<HTMLDivElement>(null);
+    const panel = useRef<HTMLDivElement>(null);
+    const anchor = useRef<HTMLDivElement>(null);
+    const [isOpen, setOpen] = useState(true);
+    update = setOpen;
+    plume = usePlume(stage, isOpen, { panel, anchor, fill: "#000", padding: 0, wobble: 0 });
+    return (
+      <div ref={stage} style={{ position: "relative", width: 500, height: 300 }}>
+        {isOpen && (
+          <>
+            <div ref={panel} style={{ position: "absolute", left: 60, top: 80, width: 120, height: 60 }} />
+            <div ref={anchor} style={{ position: "absolute", left: 100, top: 200, width: 40, height: 20 }} />
+          </>
+        )}
+      </div>
+    );
+  }
+  const root = mount(<Popover />);
+  await waitUntilIdle();
+  for (let round = 0; round < 2; round++) {
+    const { left, top } = getCanvas().getBoundingClientRect();
+    expectClose(findInk("row", top + 110)[0]!.start, left + 60, 1.5, "開いたときの左端");
+    flushSync(() => update(false));
+    for (let frame = 0; frame < 10; frame++) {
+      await waitFrames(1);
+      // パネルは横60〜180px，縦80〜140px，アンカーは縦200〜220pxにある．
+      const columns = [20, 40, 120, 200, 260].map((x) => findInk("column", left + x));
+      const isOutside = columns.some((ranges, index) => index !== 2 && ranges.length > 0);
+      expect(!isOutside, "閉じる途中で，パネルの左右へはみ出しました");
+      const ranges = columns[2]!.map(({ start, end }) => [start - top, end - top] as const);
+      expect(
+        ranges.every(([start, end]) => start >= 76 && end <= 224),
+        `閉じる途中で，パネルとアンカーの間から上下へ外れました: ${ranges.join(" / ")}`,
+      );
+      expect(frame > 2 || ranges.length > 0, "縮む途中を見せずに消えています");
+    }
+    await waitUntilIdle();
+    expect(plume!.current!.progress === 0, "閉じていません");
+    flushSync(() => update(true));
+    await waitUntilIdle();
+  }
+  root.unmount();
+});
+
+testReact("usePlume は，閉じている間にパネルを省くと，次は要素の全体に開く", async (mount) => {
+  let update = (_state: { isOpen: boolean; hasPanel: boolean }): void => {};
+  function Popover(): ReactElement {
+    const stage = useRef<HTMLDivElement>(null);
+    const [{ isOpen, hasPanel }, setState] = useState({ isOpen: false, hasPanel: true });
+    update = setState;
+    usePlume(stage, isOpen, {
+      fill: "#000",
+      padding: 0,
+      wobble: 0,
+      ...(hasPanel && { panel: { x: 20, y: 20, width: 60, height: 40 } }),
+    });
+    return <div ref={stage} style={{ position: "relative", width: 300, height: 160 }} />;
+  }
+  const root = mount(<Popover />);
+  await waitUntilIdle();
+  flushSync(() => update({ isOpen: true, hasPanel: false }));
+  await waitUntilIdle();
+  const { left, top } = getCanvas().getBoundingClientRect();
+  const [ink] = findInk("row", top + 80);
+  expectClose(ink!.start, left, 1.5, "左端");
+  expectClose(ink!.end, left + 300, 1.5, "右端");
+  root.unmount();
+});
+
+testReact("useWell は，target や open がどの順に変わっても，渡した内容に合わせる", async (mount) => {
+  interface TourState {
+    open: boolean | undefined;
+    target: "first" | "none";
+    isMounted: boolean;
+  }
+  let update = (_state: TourState): void => {};
+  let well: Handle<Well> | undefined;
+  function Tour(): ReactElement {
+    const stage = useRef<HTMLDivElement>(null);
+    const first = useRef<HTMLDivElement>(null);
+    const [state, setState] = useState<TourState>({ open: true, target: "first", isMounted: true });
+    update = setState;
+    well = useWell(stage, {
+      open: state.open,
+      target: state.target === "first" ? first : null,
+      padding: 0,
+    });
+    return (
+      <div ref={stage} style={{ position: "relative", width: 400, height: 200 }}>
+        {state.isMounted && (
+          <div ref={first} style={{ position: "absolute", left: 20, top: 30, width: 50, height: 40 }} />
+        )}
+      </div>
+    );
+  }
+  const readRect = (): string => {
+    const { rect } = well!.current!.getSnapshot();
+    return [rect.x, rect.y, rect.width, rect.height].map(Math.round).join();
+  };
+  const show = async (state: Partial<TourState>): Promise<void> => {
+    flushSync(() => update({ open: true, target: "first", isMounted: true, ...state }));
+    await waitUntilIdle();
+  };
+  const isOpen = (): boolean => well!.current!.getSnapshot().depth === 1;
+  const root = mount(<Tour />);
+  await waitUntilIdle();
+  expect(isOpen() && readRect() === "20,30,50,40", `最初: ${readRect()}`);
+
+  await show({ target: "none" });
+  expect(isOpen() && readRect().endsWith(",0,0"), `対象を省いたあと: ${readRect()}`);
+  await show({});
+  expect(readRect() === "20,30,50,40", `対象を戻したあと: ${readRect()}`);
+  await show({ open: false });
+  await show({ target: "none" });
+  expect(isOpen() && readRect().endsWith(",0,0"), `閉じてから省いたとき: ${readRect()}`);
+
+  // 閉じると同時に対象が外れても，穴はその場所に残ったまま薄くなる．
+  await show({});
+  flushSync(() => update({ open: false, target: "first", isMounted: false }));
+  for (let frame = 0; frame < 6; frame++) {
+    await waitFrames(1);
+    expect(readRect() === "20,30,50,40", `閉じる途中: ${readRect()}`);
+  }
+  await waitUntilIdle();
+
+  // open を省いている間に手元で閉じても，次に true を渡すと開く．
+  await show({});
+  await show({ open: undefined });
+  well!.current!.clear();
+  await waitUntilIdle();
+  await show({});
+  expect(isOpen() && readRect() === "20,30,50,40", "手元で閉じたあとに開いていません");
+  await show({ open: undefined });
+  await show({ open: false });
+  expect(well!.current!.getSnapshot().depth === 0, "open を省いたあとに閉じられていません");
+  root.unmount();
+});
+
+testReact("useCrest と useDrip は，戻り値から動かせて，再レンダリングでは途中の状態を戻さない", async (mount) => {
+  let crest: Handle<Crest> | undefined;
+  let drip: Handle<Drip> | undefined;
+  let update = (_color: string): void => {};
+  function Player(): ReactElement {
+    const meter = useRef<HTMLDivElement>(null);
+    const badge = useRef<HTMLDivElement>(null);
+    const [fill, setFill] = useState("#000");
+    update = setFill;
+    crest = useCrest(meter, { bands: 4, fill });
+    drip = useDrip(badge, { style: "typing", fill });
+    return (
+      <div>
+        <div ref={meter} style={{ width: 200, height: 60 }} />
+        <div ref={badge} style={{ width: 200, height: 60 }} />
+      </div>
+    );
+  }
+  const root = mount(<Player />);
+  await waitUntilIdle();
+  const first = [crest!.current, drip!.current];
+  expect(document.querySelectorAll("canvas").length === 2, "Canvasが2枚ではありません");
+  crest!.current!.setValues([0.2, 0.8, 0.4, 0.1]);
+  drip!.current!.setTyping(true);
+  flushSync(() => update("#f00"));
+  await waitFrames(30);
+  expectClose(crest!.current!.getSnapshot().peak, 0.8, 0.01, "波形の最大値");
+  expect(drip!.current!.getSnapshot().typing, "入力中の点が消えています");
+  expect(crest!.current === first[0] && drip!.current === first[1], "作り直されています");
+  root.unmount();
+  await waitFrames(2);
+  expect(crest!.current === null && drip!.current === null, "戻り値が残っています");
+  expect(document.querySelectorAll("canvas").length === 0, "Canvasが残っています");
+  expect(!isLoopRunning(), "ループが残っています");
 });

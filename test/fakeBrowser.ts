@@ -33,6 +33,31 @@ export function runUntilIdle(maxFrames = 1200): number {
   return frameCount;
 }
 
+/**
+ * 同じ動きを2回再現し，2回目だけ，静止する最後の通知の中で interrupt を呼ぶ．
+ * @param start 動きを始め，渡された関数を通知の登録先にする関数．2回呼ばれる．
+ */
+export function interruptLastUpdate(
+  start: (onUpdate: () => void) => void,
+  interrupt: () => void,
+): void {
+  let updateCount = 0;
+  start(() => {
+    updateCount++;
+  });
+  runUntilIdle();
+  let current = 0;
+  start(() => {
+    if (++current === updateCount) {
+      interrupt();
+    }
+  });
+  runUntilIdle();
+  if (current <= updateCount) {
+    throw new Error("最後の通知のあとに，次の動きが始まっていません");
+  }
+}
+
 export function getClock(): number {
   return clock;
 }
@@ -69,8 +94,8 @@ export class FakeElement extends EventTarget {
   }
 
   /** 取っ手などの指定に一致する要素かどうか．テストごとに差し替えて使う． */
-  matches(_selector: string): boolean {
-    return false;
+  matches(selector: string): boolean {
+    return this.isEditable && selector.includes("input");
   }
 
   closest(): FakeElement | null {

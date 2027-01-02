@@ -428,3 +428,37 @@ test("Swell: 自分自身がスクロールする要素の下端でも，膨ら�
   await waitUntilIdle();
   swell.dispose();
 });
+
+test("Bridge: 拡大した要素の中でも，2つの要素の間をつなぐ", async () => {
+  const box = createBox(
+    "position:relative;width:300px;height:120px;margin:20px;border:8px solid #ccc;transform:scale(1.6);transform-origin:0 0",
+  );
+  const from = createBox("position:absolute;left:30px;top:40px;width:40px;height:40px", box);
+  const to = createBox("position:absolute;left:220px;top:40px;width:40px;height:40px", box);
+  const bridge = createBridge(box, { fill: "#000", sag: 0, curvature: 0 });
+  bridge.connect(from, to, { immediate: true });
+  await waitUntilIdle();
+  const start = from.getBoundingClientRect();
+  const end = to.getBoundingClientRect();
+  const ink = findInk("row", (start.top + start.bottom) / 2);
+  expect(ink.length === 1, `液橋の数: ${ink.length}`);
+  expect(Math.abs(ink[0]!.start - start.right) <= 8, `始点のずれ: ${ink[0]!.start - start.right}`);
+  expect(Math.abs(ink[0]!.end - end.left) <= 8, `終点のずれ: ${ink[0]!.end - end.left}`);
+  bridge.dispose();
+});
+
+test("Plume: 拡大した要素の中でも，パネルと同じ位置に広がる", async () => {
+  const box = createBox(
+    "position:relative;width:300px;height:200px;margin:20px;border:8px solid #ccc;transform:scale(1.6);transform-origin:0 0",
+  );
+  const panel = createBox("position:absolute;left:80px;top:70px;width:120px;height:60px", box);
+  const plume = createPlume(box, { fill: "#000", padding: 0, wobble: 0, anchor: "top" });
+  plume.open({ panel });
+  await waitUntilIdle();
+  const { left, right, top, bottom } = panel.getBoundingClientRect();
+  const [ink] = findInk("row", (top + bottom) / 2);
+  expect(ink !== undefined, "パネルの位置に描かれていません");
+  expect(Math.abs(ink!.start - left) <= 2, `左端のずれ: ${ink!.start - left}`);
+  expect(Math.abs(ink!.end - right) <= 2, `右端のずれ: ${ink!.end - right}`);
+  plume.dispose();
+});

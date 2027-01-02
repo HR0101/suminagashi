@@ -10,6 +10,7 @@ import {
 import {
   advanceFrame,
   countPendingFrames,
+  interruptLastUpdate,
   reducedMotion,
   runUntilIdle,
 } from "./fakeBrowser.js";
@@ -463,4 +464,18 @@ test("dispose でスタイルと監視が原状回復し，破棄後の操作は
   unsubscribe();
   assert.equal(bead.value, valueAtDispose);
   assert.equal(countPendingFrames(), 0);
+});
+
+test("最後の通知の中で反対の値を渡しても，そこまで動く", () => {
+  let bead!: Bead;
+  interruptLastUpdate(
+    (onUpdate) => {
+      ({ bead } = createStage());
+      bead.onUpdate(onUpdate);
+      bead.to(1);
+    },
+    () => bead.to(0),
+  );
+  assert.equal(bead.value, 0);
+  assert.equal(isLoopRunning(), false);
 });

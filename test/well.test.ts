@@ -1,19 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { InkStage, measureFrame, toLocalPoint, type InkStageHooks } from "../src/core/backdrop.js";
 import { createWell } from "../src/well/index.js";
 import { resolveFocusRect } from "../src/well/well.js";
 import { advanceFrame, countPendingFrames, runUntilIdle } from "./fakeBrowser.js";
-import { asElement, createMockElement, withDom } from "./_extendedDomMock.js";
+import {
+  asElement,
+  createMockElement,
+  createMockRect,
+  readLastDrawing,
+  withDom,
+} from "./_extendedDomMock.js";
 
 test("Well: resolveFocusRect computes padded local rect", () => {
   const container = createMockElement(400, 300);
   const target = createMockElement(100, 40);
-  const rect = resolveFocusRect(
-    container as unknown as HTMLElement,
-    target as unknown as HTMLElement,
-    10,
-    12,
-  );
+  const rect = resolveFocusRect(measureFrame(asElement(container)), asElement(target), 10, 12);
   assert.equal(rect.x, -10);
   assert.equal(rect.y, -10);
   assert.equal(rect.width, 120);
@@ -55,5 +57,199 @@ test("Well: 見えない間は止まり，見えると続きから動き，破�
     well.open();
     assert.equal(countPendingFrames(), 0);
     assert.equal(container.children.length, 0);
+  });
+});
+
+/** 何も動かさない処理．確かめたいものだけを差し替えて使う． */
+function createHooks(overrides: Partial<InkStageHooks> = {}): InkStageHooks {
+  return { step: () => false, settle() {}, isSettled: () => true, draw() {}, ...overrides };
+}
+
+/** グローバルの値を差し替えて body を実行し，終わったら元に戻す． */
+function withGlobals(values: Record<string, unknown>, body: () => void): void {
+  const globals = globalThis as Record<string, unknown>;
+  const saved = Object.fromEntries(Object.keys(values).map((name) => [name, globals[name]]));
+  Object.assign(globals, values);
+  try {
+    body();
+  } finally {
+    Object.assign(globals, saved);
+  }
+}
+
+test("InkStage: 要素がなければ，画面のない環境でも原因のわかる例外になる", () => {
+  withGlobals({ document: undefined }, () => {
+    assert.throws(() => new InkStage(null as unknown as HTMLElement, createHooks()), TypeError);
+  });
+});
+
+test("InkStage: 進める処理の中で破棄すると，そのあとは描かず，動いている扱いにもしない", () => {
+  withDom(() => {
+    let drawCount = 0;
+    let hasStepped = false;
+    const stage: InkStage = new InkStage(
+      asElement(createMockElement(200, 80)),
+      createHooks({
+        isSettled: () => false,
+        step() {
+          hasStepped = true;
+          stage.dispose();
+          return true;
+        },
+        draw: () => drawCount++,
+      }),
+    );
+    stage.start();
+    stage.update();
+    drawCount = 0;
+    runUntilIdle();
+    assert.equal(hasStepped, true);
+    assert.equal(drawCount, 0);
+    assert.equal(stage.isRunning, false);
+  });
+});
+
+test("InkStage: 大きさを測る前や，大きさがない間は描かない", () => {
+  withDom(() => {
+    let drawCount = 0;
+    const container = createMockElement(200, 80);
+    const stage = new InkStage(asElement(container), createHooks({ draw: () => drawCount++ }));
+    stage.update();
+    assert.equal(drawCount, 0);
+    stage.start();
+    assert.equal(drawCount, 1);
+    for (const width of [0, Number.NaN, undefined as unknown as number]) {
+      container.width = width;
+      stage.refresh();
+      assert.equal(drawCount, 1, `幅: ${width}`);
+    }
+    stage.dispose();
+  });
+});
+
+test("InkStage: 画素比や表示の監視がない環境でも描け，Canvasを作り直し続けない", () => {
+  for (const devicePixelRatio of [undefined, Number.NaN]) {
+    withDom(() => {
+      withGlobals({ devicePixelRatio, IntersectionObserver: undefined }, () => {
+        const container = createMockElement(200, 80);
+        let remaining = 5;
+        const stage = new InkStage(
+          asElement(container),
+          createHooks({ step: () => --remaining > 0, isSettled: () => remaining <= 0 }),
+        );
+        stage.start();
+        const canvas = container.children[0]!;
+        assert.equal(canvas.width, 200);
+        let resizeCount = 0;
+        Object.defineProperty(canvas, "width", { get: () => 200, set: () => resizeCount++ });
+        stage.update();
+        runUntilIdle();
+        assert.equal(remaining, 0);
+        assert.equal(resizeCount, 0);
+        stage.dispose();
+      });
+    });
+  }
+});
+
+test("InkStage: 準備の途中で失敗したら，置いたCanvasと変えたスタイルを元に戻す", () => {
+  class BrokenObserver {
+    constructor() {
+      throw new Error("監視を始められません");
+    }
+  }
+  for (const name of ["ResizeObserver", "IntersectionObserver"]) {
+    withDom(() => {
+      withGlobals({ [name]: BrokenObserver }, () => {
+        const container = createMockElement(200, 80);
+        assert.throws(() => createWell(asElement(container)), /監視を始められません/);
+        assert.equal(container.children.length, 0, name);
+        assert.equal(container.style["isolation"], "", name);
+        assert.equal(container.listenerCount(), 0, name);
+      });
+    });
+  }
+  withDom(() => {
+    const container = createMockElement(200, 80);
+    const draw = (): void => {
+      throw new Error("描けません");
+    };
+    const stage = new InkStage(asElement(container), createHooks({ draw }), { isPinned: true });
+    assert.throws(() => stage.start(), /描けません/);
+    assert.equal(stage.isDisposed, true);
+    assert.equal(container.children.length + container.listenerCount(), 0);
+  });
+});
+
+test("InkStage: 描画ループを使えない環境では，行き先の状態を1回だけ描く", () => {
+  withDom(() => {
+    withGlobals({ requestAnimationFrame: undefined }, () => {
+      const container = createMockElement(400, 300);
+      const well = createWell(asElement(container));
+      well.focusRect({ x: 40, y: 50, width: 120, height: 44 });
+      assert.equal(well.getSnapshot().active, false);
+      assert.equal(well.getSnapshot().depth, 1);
+      assert.ok(readLastDrawing(container).includes("fill:evenodd"));
+      well.dispose();
+    });
+  });
+});
+
+test("InkStage: 端を越えて引かれている間は，Canvasを端に留める", () => {
+  withDom(() => {
+    const container = Object.assign(createMockElement(200, 100), {
+      scrollLeft: 0,
+      scrollTop: 0,
+      scrollWidth: 200,
+      scrollHeight: 300,
+    });
+    const well = createWell(asElement(container));
+    const canvas = container.children[0]!;
+    for (const [scrollTop, transform] of [
+      [120, "translate(0px, 120px)"],
+      [260, "translate(0px, 200px)"],
+      [-40, ""],
+    ] as const) {
+      container.scrollTop = scrollTop;
+      container.emit("scroll");
+      assert.equal(canvas.style["transform"], transform, `${scrollTop}`);
+    }
+    well.dispose();
+  });
+});
+
+test("toLocalPoint: 表示の倍率，枠線，スクロールを打ち消し，大きさがなければ等倍とみなす", () => {
+  const measure = (shown: [number, number], actual: [number, number], layout = {}) =>
+    toLocalPoint(
+      Object.assign(asElement(createMockElement()), {
+        getBoundingClientRect: () => createMockRect(30, 40, ...shown),
+        offsetWidth: actual[0],
+        offsetHeight: actual[1],
+        ...layout,
+      }),
+      130,
+      80,
+    );
+  assert.deepEqual(measure([200, 80], [100, 40]), { x: 50, y: 20 });
+  assert.deepEqual(measure([100, 40], [100, 40]), { x: 100, y: 40 });
+  assert.deepEqual(measure([100.4, 39.6], [100, 40]), { x: 100, y: 40 });
+  assert.deepEqual(measure([0, 0], [0, 40]), { x: 100, y: 40 });
+  const layout = { clientLeft: 6, clientTop: 4, scrollLeft: 10, scrollTop: 30 };
+  assert.deepEqual(measure([200, 80], [100, 40], layout), { x: 54, y: 46 });
+});
+
+test("Well: 文書から外れた対象は測り直さず，最後の位置に残す", () => {
+  withDom(() => {
+    const target = Object.assign(createMockElement(100, 40), { isConnected: true });
+    const well = createWell(asElement(createMockElement(400, 300)), { padding: 10 });
+    well.focusElement(asElement(target));
+    runUntilIdle();
+    assert.equal(well.getSnapshot().rect.width, 120);
+    target.isConnected = false;
+    target.width = 0;
+    well.configure({ fill: "#000" });
+    runUntilIdle();
+    assert.equal(well.getSnapshot().rect.width, 120);
+    well.dispose();
   });
 });

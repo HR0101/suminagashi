@@ -7,7 +7,13 @@ import {
   type SwellOptions,
   type SwellState,
 } from "../src/swell/index.js";
-import { advanceFrame, countPendingFrames, reducedMotion, runUntilIdle } from "./fakeBrowser.js";
+import {
+  advanceFrame,
+  countPendingFrames,
+  interruptLastUpdate,
+  reducedMotion,
+  runUntilIdle,
+} from "./fakeBrowser.js";
 
 type BezierCall = readonly [number, number, number, number, number, number];
 
@@ -684,4 +690,25 @@ test("自分自身がスクロールする端の膨らみは，描く間だけ�
   swell.release();
   runUntilIdle();
   assert.equal(canvasStyle["transform"], "");
+});
+
+test("最後の通知の中で次の割合を渡しても，そこまで動く", () => {
+  let swell!: Swell;
+  interruptLastUpdate(
+    (onUpdate) => {
+      ({ swell } = createStage({ source: null }));
+      swell.onUpdate(onUpdate);
+      swell.to(0.8);
+    },
+    () => swell.to(0.2),
+  );
+  assert.equal(swell.progress, 0.2);
+});
+
+test("通知の中で同じ割合を渡し続けても，静止すれば止まる", () => {
+  const { swell } = createStage({ source: null });
+  swell.onUpdate(() => swell.to(0.6));
+  swell.to(0.6);
+  runUntilIdle();
+  assert.equal(swell.progress, 0.6);
 });

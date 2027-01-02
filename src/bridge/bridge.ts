@@ -1,7 +1,13 @@
 // ステッパー・ウィザード・タイムライン・パンくず・ノードグラフ等の要素間を，毛管液橋（capillary bridge）でつなぐ．
 // 解析的 3 次ベジェ中心線と可変幅メニスカス輪郭を用い，格子 SDF なしでサブピクセル精度の液管を描く．
 
-import { placeBackdrop, type Backdrop } from "../core/backdrop.js";
+import {
+  measureFrame,
+  placeBackdrop,
+  toLocalRect,
+  type Backdrop,
+  type LocalFrame,
+} from "../core/backdrop.js";
 import { startTask, stopTask, type FrameTask } from "../core/frameLoop.js";
 import { onReducedMotionChange, prefersReducedMotion } from "../core/motionPreference.js";
 import { SpringValue } from "../core/springValue.js";
@@ -330,38 +336,30 @@ function buildCurve(
   };
 }
 
-function measureContainerOrigin(container: HTMLElement): readonly [number, number] {
-  const rect = container.getBoundingClientRect();
-  const x = rect.left + (container.clientLeft ?? 0) - (container.scrollLeft ?? 0);
-  const y = rect.top + (container.clientTop ?? 0) - (container.scrollTop ?? 0);
-  return [Number.isFinite(x) ? x : 0, Number.isFinite(y) ? y : 0];
+function finiteOr(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
 }
 
-function measureElementBox(element: HTMLElement, originX: number, originY: number): LocalBox {
-  const rect = element.getBoundingClientRect();
-  const rawLeft = rect.left - originX;
-  const rawTop = rect.top - originY;
-  const rawWidth = rect.width ?? rect.right - rect.left;
-  const rawHeight = rect.height ?? rect.bottom - rect.top;
-  const left = Number.isFinite(rawLeft) ? rawLeft : 0;
-  const top = Number.isFinite(rawTop) ? rawTop : 0;
-  const width = Number.isFinite(rawWidth) ? Math.max(rawWidth, 0) : 0;
-  const height = Number.isFinite(rawHeight) ? Math.max(rawHeight, 0) : 0;
+function measureElementBox(element: HTMLElement, frame: LocalFrame): LocalBox {
+  const rect = toLocalRect(frame, element.getBoundingClientRect());
+  const left = finiteOr(rect.x, 0);
+  const top = finiteOr(rect.y, 0);
+  const width = Math.max(finiteOr(rect.width, 0), 0);
+  const height = Math.max(finiteOr(rect.height, 0), 0);
   return { left, top, width, height, cx: left + width * 0.5, cy: top + height * 0.5 };
 }
 
 function buildElementCurve(
   from: HTMLElement,
   to: HTMLElement,
-  originX: number,
-  originY: number,
+  frame: LocalFrame,
   fromPort: BridgePort,
   toPort: BridgePort,
   curvature: number,
   sag: number,
 ): CurveGeometry {
-  const fromBox = measureElementBox(from, originX, originY);
-  const toBox = measureElementBox(to, originX, originY);
+  const fromBox = measureElementBox(from, frame);
+  const toBox = measureElementBox(to, frame);
   const [autoFrom, autoTo] = resolveAxisPort(
     toBox.cx - fromBox.cx,
     toBox.cy - fromBox.cy,
@@ -392,8 +390,7 @@ function buildElementCurve(
 /** 両端の要素から液橋の形を求める．片方でも文書から外れていれば，最後に測れた形を返す． */
 function measureEdgeCurve(
   edge: BridgeEdge,
-  originX: number,
-  originY: number,
+  frame: LocalFrame,
   style: DrawStyleState,
 ): CurveGeometry {
   const isDetached = edge.from.isConnected === false || edge.to.isConnected === false;
@@ -401,8 +398,7 @@ function measureEdgeCurve(
     edge.lastCurve = buildElementCurve(
       edge.from,
       edge.to,
-      originX,
-      originY,
+      frame,
       edge.fromPort ?? style.port,
       edge.toPort ?? style.port,
       clampUnitOr(edge.curvature, style.curvature),
@@ -415,23 +411,21 @@ function measureEdgeCurve(
 /** 始点の要素と終端の座標から仮ワイヤの形を求める．始点が外れていれば，最後に測れた形を返す． */
 function measurePreviewCurve(
   preview: PreviewState,
-  originX: number,
-  originY: number,
+  frame: LocalFrame,
   style: DrawStyleState,
 ): CurveGeometry {
   if (preview.from.isConnected !== false || !preview.lastCurve) {
-    preview.lastCurve = buildPreviewCurve(preview, originX, originY, style);
+    preview.lastCurve = buildPreviewCurve(preview, frame, style);
   }
   return preview.lastCurve;
 }
 
 function buildPreviewCurve(
   preview: PreviewState,
-  originX: number,
-  originY: number,
+  frame: LocalFrame,
   style: DrawStyleState,
 ): CurveGeometry {
-  const fromBox = measureElementBox(preview.from, originX, originY);
+  const fromBox = measureElementBox(preview.from, frame);
   const preferred = preview.fromPort ?? style.port;
   const [autoFrom] = resolveAxisPort(
     preview.x - fromBox.cx,
@@ -641,8 +635,7 @@ function drawBridgeEdge(
   context: CanvasRenderingContext2D,
   buffers: ScratchBuffers,
   edge: BridgeEdge,
-  originX: number,
-  originY: number,
+  frame: LocalFrame,
   progressValue: number,
   style: DrawStyleState,
   isReduced: boolean,
@@ -651,7 +644,7 @@ function drawBridgeEdge(
   if (reach <= HIDE_EPSILON) {
     return;
   }
-  const geometry = measureEdgeCurve(edge, originX, originY, style);
+  const geometry = measureEdgeCurve(edge, frame, style);
   const lineWidth = positiveOr(edge.lineWidth, style.lineWidth);
   if (style.trackFill !== undefined) {
     drawTubeEnvelope(
@@ -1066,7 +1059,7 @@ export class Bridge {
       return;
     }
     const isReduced = this.#isReduced();
-    const [ox, oy] = measureContainerOrigin(this.#container);
+    const frame = measureFrame(this.#container);
     const style = this.#readStyle();
     if (this.#preview) {
       if (this.#preview.from !== from) {
@@ -1082,7 +1075,7 @@ export class Bridge {
       this.#preview.sag = options.sag;
       this.#preview.exiting = false;
       this.#preview.reach.target = 1;
-      const geometry = measurePreviewCurve(this.#preview, ox, oy, style);
+      const geometry = measurePreviewCurve(this.#preview, frame, style);
       if (isReduced) {
         this.#preview.reach.jumpTo(1);
       }
@@ -1106,7 +1099,7 @@ export class Bridge {
         lastCurve: undefined,
         exiting: false,
       };
-      const geometry = measurePreviewCurve(preview, ox, oy, style);
+      const geometry = measurePreviewCurve(preview, frame, style);
       updateTubeTarget(preview, geometry, true);
       this.#preview = preview;
     }
@@ -1187,17 +1180,17 @@ export class Bridge {
 
     const shouldJump = !this.#hasLaidOut || this.#isReduced();
     let needsWake = false;
-    const [ox, oy] = measureContainerOrigin(this.#container);
+    const frame = measureFrame(this.#container);
     const style = this.#readStyle();
 
     for (const group of [this.#stepEdges, this.#edges, this.#exitingEdges]) {
       for (const edge of group) {
-        const geometry = measureEdgeCurve(edge, ox, oy, style);
+        const geometry = measureEdgeCurve(edge, frame, style);
         needsWake = updateTubeTarget(edge, geometry, shouldJump) || needsWake;
       }
     }
     if (this.#preview) {
-      const geometry = measurePreviewCurve(this.#preview, ox, oy, style);
+      const geometry = measurePreviewCurve(this.#preview, frame, style);
       needsWake = updateTubeTarget(this.#preview, geometry, shouldJump) || needsWake;
     }
     if (width > 0 && height > 0) {
@@ -1393,12 +1386,11 @@ export class Bridge {
     this.#observe(from);
     this.#observe(to);
     const immediate = Boolean(options.immediate) || this.#isReduced();
-    const [ox, oy] = measureContainerOrigin(this.#container);
+    const frame = measureFrame(this.#container);
     const geometry = buildElementCurve(
       from,
       to,
-      ox,
-      oy,
+      frame,
       options.fromPort ?? this.#port,
       options.toPort ?? this.#port,
       clampUnitOr(options.curvature, this.#curvature),
@@ -1451,8 +1443,8 @@ export class Bridge {
     edge.lineWidth = spec.lineWidth;
     edge.curvature = spec.curvature;
     edge.sag = spec.sag;
-    const [ox, oy] = measureContainerOrigin(this.#container);
-    const geometry = measureEdgeCurve(edge, ox, oy, this.#readStyle());
+    const frame = measureFrame(this.#container);
+    const geometry = measureEdgeCurve(edge, frame, this.#readStyle());
     updateTubeTarget(edge, geometry, immediate);
     if (immediate) {
       edge.reach.jumpTo(1);
@@ -1520,23 +1512,23 @@ export class Bridge {
       this.#context.setTransform(ratio, 0, 0, ratio, 0, 0);
     }
     this.#context.clearRect(0, 0, this.#width, this.#height);
-    const [ox, oy] = measureContainerOrigin(this.#container);
+    const frame = measureFrame(this.#container);
     const style = this.#readStyle();
     const isReduced = this.#isReduced();
 
     for (let index = 0; index < this.#stepEdges.length; index++) {
       const progress = clamp01(this.#stepProgress.current - index);
-      drawBridgeEdge(this.#context, this.#buffers, this.#stepEdges[index]!, ox, oy, progress, style, isReduced);
+      drawBridgeEdge(this.#context, this.#buffers, this.#stepEdges[index]!, frame, progress, style, isReduced);
     }
     for (const group of [this.#edges, this.#exitingEdges]) {
       for (const edge of group) {
-        drawBridgeEdge(this.#context, this.#buffers, edge, ox, oy, clamp01(edge.progress.current), style, isReduced);
+        drawBridgeEdge(this.#context, this.#buffers, edge, frame, clamp01(edge.progress.current), style, isReduced);
       }
     }
     if (this.#preview) {
       const reach = clamp01(this.#preview.reach.current);
       if (reach > HIDE_EPSILON) {
-        const geometry = measurePreviewCurve(this.#preview, ox, oy, style);
+        const geometry = measurePreviewCurve(this.#preview, frame, style);
         const lineWidth = positiveOr(this.#preview.lineWidth, style.lineWidth);
         drawTubeEnvelope(
           this.#context,

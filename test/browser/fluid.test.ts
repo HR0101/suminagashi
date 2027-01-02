@@ -293,3 +293,20 @@ test("respectReducedMotion が false なら，動きを減らす設定でも糸�
   await window.setReducedMotion(false);
   expect(isStretched, "伸びる前に糸が切れています");
 });
+
+test("拡大した要素の中でも，要素と液体の位置が一致する", async () => {
+  const stage = createBox(
+    `${STAGE};width:400px;height:250px;border:9px solid #ccc;transform:scale(1.5);transform-origin:0 0`,
+  );
+  const element = createBox(`${CIRCLE};left:60px;top:80px`, stage);
+  const fluid = createFluid(stage);
+  fluid.add(element);
+  await waitUntilIdle();
+  expectInkMatches(element, 1.2);
+  animate(element).to({ x: 120, y: 30 });
+  await waitUntilIdle();
+  fluid.refresh();
+  await waitUntilIdle();
+  expectInkMatches(element, 1.2);
+  fluid.dispose();
+});

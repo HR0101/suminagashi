@@ -227,7 +227,7 @@ export function createMockElement(
       this.parent = null;
     },
     getBoundingClientRect() {
-      return createMockRect(0, 0, this.width, this.height);
+      return createMockRect(0, 0, this.clientWidth, this.clientHeight);
     },
     getClientRects() {
       return clientRects ?? [createMockRect(12, 12, Math.max(0, this.width - 24), 22)];

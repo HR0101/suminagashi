@@ -3,6 +3,8 @@ import { beforeEach, test } from "node:test";
 import { isLoopRunning, startTask, stopTask } from "../src/core/frameLoop.js";
 import { advanceFrame, countPendingFrames, reportedErrors } from "./fakeBrowser.js";
 
+const REPEAT_LIMIT = 10;
+
 beforeEach(() => {
   reportedErrors.length = 0;
 });
@@ -134,4 +136,94 @@ test("requestAnimationFrame がない SSR 環境で startTask を呼んでも例
       configurable: true,
     });
   }
+});
+
+test("処理の途中で止めて始め直しても，同じフレームで2回は実行しない", () => {
+  let count = 0;
+  const task = (): boolean => {
+    count++;
+    // 同じフレームで繰り返してしまう場合も，テストが終わるように上限を設ける．
+    if (count < REPEAT_LIMIT) {
+      stopTask(task);
+      startTask(task);
+    }
+    return true;
+  };
+  startTask(task);
+  advanceFrame(16);
+  assert.equal(count, 1);
+  advanceFrame(16);
+  assert.equal(count, 2);
+  stopTask(task);
+  assert.equal(isLoopRunning(), false);
+});
+
+test("ほかの処理から始め直されても，同じフレームで2回は実行しない", () => {
+  let count = 0;
+  const first = (): boolean => {
+    count++;
+    return false;
+  };
+  const second = (): boolean => {
+    stopTask(first);
+    startTask(first);
+    return false;
+  };
+  startTask(first);
+  startTask(second);
+  advanceFrame(16);
+  assert.equal(count, 1);
+  // 始め直した分は，次のフレームで実行する．
+  advanceFrame(16);
+  assert.equal(count, 2);
+  assert.equal(isLoopRunning(), false);
+});
+
+test("途中で始めた別の処理は同じフレームで実行し，途中で止めた処理は実行しない", () => {
+  const order: string[] = [];
+  const added = (): boolean => {
+    order.push("追加");
+    return false;
+  };
+  const removed = (): boolean => {
+    order.push("停止");
+    return false;
+  };
+  startTask(() => {
+    startTask(added);
+    stopTask(removed);
+    return false;
+  });
+  startTask(removed);
+  advanceFrame(16);
+  assert.deepEqual(order, ["追加"]);
+  assert.equal(isLoopRunning(), false);
+});
+
+test("最後のフレームの中で自分を始め直したら，次のフレームも続ける", () => {
+  let count = 0;
+  const task = (): boolean => {
+    count++;
+    if (count === 1) {
+      startTask(task);
+    }
+    return false;
+  };
+  startTask(task);
+  advanceFrame(16);
+  assert.equal(isLoopRunning(), true);
+  advanceFrame(16);
+  assert.equal(count, 2);
+  assert.equal(isLoopRunning(), false);
+});
+
+test("始め直したあとで止めた処理は，続けない", () => {
+  const task = (): boolean => {
+    startTask(task);
+    stopTask(task);
+    return false;
+  };
+  startTask(task);
+  advanceFrame(16);
+  assert.equal(isLoopRunning(), false);
 });

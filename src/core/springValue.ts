@@ -85,7 +85,8 @@ export class SpringValue {
     const task: FrameTask = (deltaSeconds) => {
       const isMoving = this.step(deltaSeconds);
       onUpdate(this.current);
-      return isMoving;
+      // 通知を受けた側が新しい目標を渡した場合は，次のフレームも続ける．
+      return isMoving || !this.isAtRest();
     };
     startTask(task);
     return () => {

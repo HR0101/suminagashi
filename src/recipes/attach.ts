@@ -53,7 +53,7 @@ export type AnyLiquidInstance =
 export interface LiquidData {
   /**
    * 1つの値．割合を表す型では 0〜max，項目を選ぶ型（flow, bridge, lens, well）では項目の番号（0から）．
-   * drip では，雫が落ちる横の位置になる．
+   * drip では，雫が落ちる横の位置になる．入力中を示す typing では，0.5以上のときに点を出す．
    */
   value?: number | undefined;
   /** 値の列．グラフ（weir），波形（crest），割合の比較（tide）で使い，value より優先する． */
@@ -116,6 +116,8 @@ interface LiquidDriver {
   readonly instance: AnyLiquidInstance;
   /** データの状態へ動かす．データを受け取らないパターンにはない． */
   apply?(data: LiquidData): void;
+  /** 表すデータそのものが変わったときに呼ぶ．1回だけ動かすときと同じ動きでよければ省く． */
+  sync?(data: LiquidData): void;
   /** 値を渡さずに trigger したときの動き． */
   pulse?(): void;
   /** 操作による変化を取り消し，data の状態に戻す． */
@@ -319,11 +321,11 @@ function driveLens({ element, style, fill, items: firstItems, data }: DriverCont
 function driveWell({ element, style, fill, items: firstItems, data }: DriverContext): LiquidDriver {
   const well = createWell(element, { style: style as WellStyle | undefined, fill });
   let items = firstItems;
-  /** 注目している項目の番号．閉じているときは -1． */
+  /** 注目している項目の番号．閉じているときは -1．項目があとから届くことがあるため，範囲には収めない． */
   let current = -1;
   const focus = (index: number): void => {
     current = index;
-    const item = items[index];
+    const item = items[Math.min(index, items.length - 1)];
     if (item) {
       well.focusElement(item);
       return;
@@ -352,7 +354,7 @@ function driveWell({ element, style, fill, items: firstItems, data }: DriverCont
     if (value === undefined) {
       close();
     } else {
-      focus(Math.round(clampFinite(value, 0, Math.max(items.length - 1, 0), 0)));
+      focus(Math.round(clampFinite(value, 0, Number.MAX_SAFE_INTEGER, 0)));
     }
   };
   if (data.value !== undefined) {
@@ -366,11 +368,18 @@ function driveWell({ element, style, fill, items: firstItems, data }: DriverCont
     setItems(nextItems) {
       items = nextItems;
       if (current >= 0) {
-        show({ value: current });
+        focus(current);
       }
     },
     bind: (signal) => element.addEventListener("click", advance, { signal }),
   };
+}
+
+/** 比べる量の列．負の値や数値でない値は0とみなす．使える値が1つもなければ，何も表さない． */
+function toShares(values: readonly number[]): readonly number[] {
+  return values.some(Number.isFinite)
+    ? values.map((value) => clampFinite(value, 0, Number.MAX_SAFE_INTEGER, 0))
+    : [];
 }
 
 /** 割合の比較．データが渡されるまでは，架空の割合を見せないように透明にしておく． */
@@ -380,7 +389,11 @@ function driveTide({ element, givenFill, data }: DriverContext): LiquidDriver {
   let isShown = false;
   const show = (next: LiquidData): void => {
     const ratio = toRatio(next);
-    const shares = next.values ?? (ratio === undefined ? [] : [ratio, 1 - ratio]);
+    const shares = next.values
+      ? toShares(next.values)
+      : ratio === undefined
+        ? []
+        : [ratio, 1 - ratio];
     if (shares.length === 0) {
       isShown = false;
       tide.configure({ colors: [HIDDEN] });
@@ -485,21 +498,25 @@ function findScroller(element: HTMLElement): HTMLElement | "window" {
   return "window";
 }
 
+/** 液面．値を渡されている間はその値を表し，なければスクロールに付いていく． */
 function driveSwell({ element, style, fill, isBound, data }: DriverContext): LiquidDriver {
+  const scroller = isBound ? findScroller(element) : null;
   const swell = createSwell(element, {
     style: style as SwellStyle | undefined,
     fill,
     progress: toRatio(data),
-    // 値を渡された場合や，連動しない場合は，スクロールに反応させない．
-    source: isBound && data.value === undefined ? findScroller(element) : null,
+    source: scroller,
   });
   const initialProgress = swell.progress;
-  return {
-    instance: swell,
-    apply: (next) => swell.to(toRatio(next) ?? initialProgress),
-    pulse: () => swell.push(),
-    reset: (next) => swell.to(toRatio(next) ?? initialProgress),
+  const moveTo = (next: LiquidData): void => swell.to(toRatio(next) ?? initialProgress);
+  const show = (next: LiquidData): void => {
+    moveTo(next);
+    swell.setSource(next.value === undefined ? scroller : null);
   };
+  if (data.value !== undefined) {
+    swell.setSource(null);
+  }
+  return { instance: swell, apply: moveTo, sync: show, pulse: () => swell.push(), reset: show };
 }
 
 function driveSwirl({ element, style, fill, data }: DriverContext): LiquidDriver {
@@ -569,20 +586,46 @@ function driveSeam({ element, style, fill, data }: DriverContext): LiquidDriver 
   };
 }
 
-function driveDrip({ element, style, fill }: DriverContext): LiquidDriver {
-  const drip = createDrip(element, { style: style as DripStyle | undefined, fill });
-  const pulse = (): void => {
-    if (style === "typing") {
-      drip.setTyping(!drip.getSnapshot().typing);
-    } else {
-      drip.drop();
-    }
+/** 波紋．押した瞬間に広げるため，押す操作のないキーボードでの決定は，別に受け取る． */
+function driveRipple({ element, style, fill, isBound }: DriverContext): LiquidDriver {
+  const ripple = createRipple(element, {
+    style: style as RippleStyle | undefined,
+    fill,
+    ...(!isBound && { trigger: "manual" }),
+  });
+  return {
+    instance: ripple,
+    pulse: () => ripple.drop(),
+    reset: () => ripple.clear(),
+    bind(signal) {
+      const dropOnKeyboardClick = (event: MouseEvent): void => {
+        // 回数が0のclickは，ポインタを使わずに起きている．離す操作がないため，塗りも残さない．
+        if (event.detail === 0) {
+          ripple.drop(undefined, undefined, { hold: false });
+        }
+      };
+      element.addEventListener("click", dropOnKeyboardClick, { signal });
+    },
   };
+}
+
+/** 雫は1回ごとの動きなので取り消すと消え，入力中を示す点は出したままの状態として扱う． */
+function driveDrip({ element, style, fill, data }: DriverContext): LiquidDriver {
+  const drip = createDrip(element, { style: style as DripStyle | undefined, fill });
+  const isTyping = style === "typing";
+  const showTyping = (next: LiquidData): void => drip.setTyping((toRatio(next) ?? 0) >= 0.5);
+  const show = (next: LiquidData): void =>
+    isTyping ? showTyping(next) : drip.drop(toRatio(next));
+  const pulse = (): void =>
+    isTyping ? drip.setTyping(!drip.getSnapshot().typing) : drip.drop();
+  if (data.value !== undefined) {
+    show(data);
+  }
   return {
     instance: drip,
-    apply: (next) => drip.drop(toRatio(next)),
+    apply: show,
     pulse,
-    reset: () => drip.clear(),
+    reset: isTyping ? showTyping : () => drip.clear(),
     bind: (signal) => element.addEventListener("click", pulse, { signal }),
   };
 }
@@ -640,16 +683,9 @@ const DRIVERS: Readonly<Record<LiquidPatternName, (context: DriverContext) => Li
     const { element, style, fill, data } = context;
     const isOpen = (toRatio(data) ?? 0) >= 0.5;
     const plume = createPlume(element, { style: style as PlumeStyle | undefined, fill, open: isOpen });
-    return driveLevel(plume, context, (level) => plume.set(level >= 0.5));
+    return driveLevel(plume, context, (level) => (level >= 0.5 ? plume.open() : plume.close()));
   },
-  ripple({ element, style, fill, isBound }) {
-    const ripple = createRipple(element, {
-      style: style as RippleStyle | undefined,
-      fill,
-      ...(!isBound && { trigger: "manual" }),
-    });
-    return { instance: ripple, pulse: () => ripple.drop(), reset: () => ripple.clear() };
-  },
+  ripple: driveRipple,
   splash({ element, style, fill, isBound }) {
     const splash = createSplash(element, {
       style: style as SplashStyle | undefined,
@@ -779,7 +815,7 @@ export function attachLiquid(
         return;
       }
       if (hasData(data)) {
-        driver.apply?.(data);
+        (driver.sync ?? driver.apply)?.(data);
       } else if (hadData) {
         driver.reset(data);
       }

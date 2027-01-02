@@ -96,7 +96,7 @@ export class Lens {
       isSettled: () => this.#springs.every((value) => value.isAtRest()),
       draw: (context, width, height) => this.#draw(context, width, height),
     });
-    this.#stage.refresh();
+    this.#stage.start();
   }
 
   /** 選ばれている位置（0〜count-1）を変える．小数で途中の位置も表せる． */
@@ -111,7 +111,7 @@ export class Lens {
     this.#presence.target = this.#hasFocus ? 1 : 0;
     if (this.#hasFocus) {
       this.#focus.target = this.#limitIndex(index!);
-      if (this.#presence.isAtRest() || this.#presence.current <= INDEX_REST.restDistance) {
+      if (this.#presence.current <= INDEX_REST.restDistance) {
         // 拡大していない間は，前の位置から滑らせない．
         this.#focus.jumpTo(this.#focus.target);
       }

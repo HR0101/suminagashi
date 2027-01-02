@@ -5,6 +5,7 @@ import {
   copyCanvas,
   createBox,
   expect,
+  expectClose,
   expectInkMatches,
   findInk,
   getCanvas,
@@ -189,4 +190,53 @@ test("Ripple: 満ちたあとの大きさや色の変更が反映され，枠線
   const center = (drop!.start + drop!.end) / 2;
   expect(Math.abs(center - (left + 70)) <= 1, `波紋の中心がずれています: ${center - left}`);
   ink.dispose();
+});
+
+test("Ripple: 要素自身や祖先を拡大・縮小しても，押した場所から波紋が広がる", async () => {
+  const scales = [
+    { own: "transform:scale(2);transform-origin:0 0", outer: "" },
+    { own: "", outer: "transform:scale(0.5);transform-origin:0 0" },
+    { own: "transform:scale(1.5, 0.8);transform-origin:0 0", outer: "" },
+  ];
+  for (const { own, outer } of scales) {
+    const wrapper = createBox(outer);
+    const box = createBox(
+      `width:200px;height:100px;border:10px solid #ccc;overflow:auto;${own}`,
+      wrapper,
+    );
+    createBox("height:100px", box);
+    const ripple = createRipple(box, {
+      style: "ink",
+      fill: "#000",
+      maxRadius: 10,
+      wobble: 0,
+      response: 0.05,
+      fadeResponse: 5,
+    });
+    await waitFrames(3);
+    const { left, top, width, height } = box.getBoundingClientRect();
+    const press = { clientX: left + width * 0.3, clientY: top + height / 2 };
+    box.dispatchEvent(new PointerEvent("pointerdown", press));
+    await waitFrames(20);
+    const [row] = findInk("row", press.clientY);
+    const [column] = findInk("column", press.clientX);
+    expect(row !== undefined && column !== undefined, `${own}${outer}: 押した場所に波紋がありません`);
+    expectClose((row!.start + row!.end) / 2, press.clientX, 1, `${own}${outer} 横`);
+    expectClose((column!.start + column!.end) / 2, press.clientY, 1, `${own}${outer} 縦`);
+    ripple.dispose();
+    wrapper.remove();
+  }
+});
+
+test("Flow: 拡大した要素の中でも，選択した項目と同じ位置と大きさになる", async () => {
+  const bar = createBox(
+    "display:flex;gap:12px;padding:8px;width:360px;height:60px;margin:20px;border:6px solid #ccc;transform:scale(1.5);transform-origin:0 0",
+  );
+  createBox("width:90px;height:44px", bar);
+  const tab = createBox("width:110px;height:44px;border-radius:16px", bar);
+  const flow = createFlow(bar, { fill: "#14181c" });
+  flow.select(tab);
+  await waitUntilIdle();
+  expectInkMatches(tab, 1.5);
+  flow.dispose();
 });

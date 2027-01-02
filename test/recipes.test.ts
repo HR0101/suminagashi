@@ -9,8 +9,12 @@ import {
   listLiquidDesigns,
   type LiquidPatternName,
 } from "../src/recipes/index.js";
+import type { Drip } from "../src/drip/index.js";
+import type { Plume } from "../src/plume/index.js";
+import type { Tide } from "../src/tide/index.js";
 import type { Weir } from "../src/weir/index.js";
-import { reportedErrors, runUntilIdle } from "./fakeBrowser.js";
+import type { Well } from "../src/well/index.js";
+import { advanceFrame, reportedErrors, runUntilIdle } from "./fakeBrowser.js";
 import { asElement, createMockElement, withDom, type MockElement } from "./_extendedDomMock.js";
 
 const UILEARN_COUNT = 300;
@@ -154,5 +158,100 @@ test("attachLiquidAll：属性の値を読み，1つが失敗しても報告し�
     for (const element of elements) {
       assert.equal(element.listenerCount() + element.children.length, 0);
     }
+  });
+});
+
+test("吹き出しの型は，trigger でも値でも clear でも，途中の形を通って開閉する", () => {
+  withDom(() => {
+    const liquid = attachLiquid(asElement(createMockElement(280, 120)), "tooltip");
+    const plume = liquid.instance as Plume;
+    const expectMoving = (operate: () => void, goal: number): void => {
+      operate();
+      advanceFrame();
+      advanceFrame();
+      assert.ok(plume.progress > 0 && plume.progress < 1, `途中の割合: ${plume.progress}`);
+      runUntilIdle();
+      assert.equal(plume.progress, goal);
+    };
+    expectMoving(() => liquid.trigger(), 1);
+    expectMoving(() => liquid.clear(), 0);
+    expectMoving(() => liquid.update({ value: 1 }), 1);
+    expectMoving(() => liquid.trigger(0), 0);
+    liquid.dispose();
+
+    const opened = attachLiquid(asElement(createMockElement(280, 120)), "tooltip", { value: 1 });
+    assert.equal((opened.instance as Plume).progress, 1, "最初の状態には，動かさずに合わせる");
+    opened.dispose();
+  });
+});
+
+test("割合の比較は，負の値や数値でない値を0とみなし，例外を出さない", () => {
+  withDom(() => {
+    const element = asElement(createMockElement(280, 120));
+    const liquid = attachLiquid(element, "stacked-bar", { values: [-5, 10, 30] });
+    const tide = liquid.instance as Tide;
+    runUntilIdle();
+    assert.deepEqual(tide.shares, [0, 0.25, 0.75]);
+    liquid.update({ values: [Number.NaN, 1] });
+    runUntilIdle();
+    assert.deepEqual(tide.shares, [0, 1]);
+    liquid.update({ values: [Number.POSITIVE_INFINITY, 2] });
+    runUntilIdle();
+    assert.deepEqual(tide.shares, [0, 1]);
+    liquid.dispose();
+  });
+});
+
+test("雫の型は，最初に渡した値の位置にも落とし，入力中の型では点を出すかどうかになる", () => {
+  withDom(() => {
+    const badge = attachLiquid(asElement(createMockElement(280, 120)), "badge", { value: 0.3 });
+    const count = (): number => (badge.instance as Drip).getSnapshot().activeDrops;
+    assert.equal(count(), 1);
+    badge.update({ value: 0.6 });
+    assert.equal(count(), 2);
+    badge.clear();
+    assert.equal(count(), 0);
+    badge.dispose();
+
+    const element = asElement(createMockElement(280, 120));
+    const typing = attachLiquid(element, "badge", { style: "typing", value: 1 });
+    const read = (): readonly unknown[] => {
+      const snapshot = (typing.instance as Drip).getSnapshot();
+      return [snapshot.typing, snapshot.activeDrops];
+    };
+    assert.deepEqual(read(), [true, 0]);
+    typing.trigger(0);
+    assert.deepEqual(read(), [false, 0]);
+    typing.clear();
+    assert.deepEqual(read(), [true, 0]);
+    typing.update({ value: 0 });
+    assert.deepEqual(read(), [false, 0]);
+    typing.trigger();
+    assert.deepEqual(read(), [true, 0]);
+    typing.dispose();
+  });
+});
+
+test("照明の型は，項目があとから届いても，先に渡した番号の項目に注目する", () => {
+  withDom(() => {
+    const steps = [10, 20, 30].map((width) =>
+      asElement(Object.assign(createMockElement(width, 20), { isConnected: true })),
+    );
+    const element = createMockElement(280, 120);
+    const liquid = attachLiquid(asElement(element), "onboarding-walkthrough", { value: 2 });
+    const readWidth = (): number => {
+      runUntilIdle();
+      return (liquid.instance as Well).getSnapshot().rect.width;
+    };
+    const padding = 20;
+    liquid.update({ items: steps });
+    assert.equal(readWidth(), 30 + padding);
+    // 操作で進めた位置は，項目を渡し直しても保つ．
+    liquid.update({ value: 0 });
+    element.emit("click");
+    assert.equal(readWidth(), 20 + padding);
+    liquid.update({ items: [...steps] });
+    assert.equal(readWidth(), 20 + padding);
+    liquid.dispose();
   });
 });

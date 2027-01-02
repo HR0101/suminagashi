@@ -523,7 +523,9 @@ export class Swell {
   readonly #style: SwellStyle;
   readonly #edge: SwellEdge;
   readonly #axis: SwellAxis;
-  readonly #source: HTMLElement | Window | null;
+  #source: HTMLElement | Window | null;
+  /** 自分自身がスクロールする要素かどうか．一度でもスクロール源になった要素は，そうとみなす． */
+  #isSelfScrolling = false;
   readonly #explicitLayers: number | undefined;
   readonly #level: SpringValue;
   readonly #phase: SpringValue;
@@ -592,7 +594,7 @@ export class Swell {
         ? Math.min(Math.max(Math.round(nonNegativeFinite(options.layers, "layers")), 1), MAX_LAYERS)
         : undefined;
 
-    const initialProgress = this.#resolveInitialProgress(options.progress, source);
+    const initialProgress = this.#resolveInitialProgress(options.progress);
     this.#level = new SpringValue(initialProgress, LEVEL_SPRING);
     this.#phase = new SpringValue(0, PHASE_SPRING);
     this.#tilt = new SpringValue(0, TILT_SPRING);
@@ -625,6 +627,7 @@ export class Swell {
     }
 
     this.#bindSource();
+    this.#watchSelfScroll();
     this.#fit();
     if (this.#sway > 0 && this.#isVisible && !this.#isReduced()) {
       this.#wake();
@@ -658,10 +661,12 @@ export class Swell {
       return;
     }
     const delta = clamped - this.#level.target;
-    this.#level.target = clamped;
-    if (Math.abs(delta) > 0) {
-      this.#injectWave(0.5, delta * WAVE_BASE_SPEED * 0.7);
+    // 同じ割合を渡されるたびに起こすと，通知の中から呼ばれたときに止まらなくなる．
+    if (delta === 0) {
+      return;
     }
+    this.#level.target = clamped;
+    this.#injectWave(0.5, delta * WAVE_BASE_SPEED * 0.7);
     this.#wake();
   }
 
@@ -818,6 +823,28 @@ export class Swell {
     this.#fit(true);
   }
 
+  /**
+   * 連動するスクロール源を替え，進捗を表すスタイルでは今のスクロール位置に合わせる．
+   * null を渡すと，スクロールに反応しなくなる．
+   */
+  setSource(source: SwellSource): void {
+    if (this.#isDisposed) {
+      return;
+    }
+    const next = resolveSourceTarget(this.#container, source);
+    if (next !== this.#source) {
+      this.#unbindSource();
+      this.#source = next;
+      this.#bindSource();
+      this.#watchSelfScroll();
+      this.#pinCanvas();
+    }
+    const progress = this.#readSourceProgress();
+    if (progress !== undefined) {
+      this.to(progress);
+    }
+  }
+
   /** 動作中に進捗・オーバースクロール・速度を受け取るリスナーを登録する． */
   onUpdate(listener: SwellListener): () => void {
     if (this.#isDisposed) {
@@ -838,27 +865,32 @@ export class Swell {
     stopTask(this.#advance);
     stopTask(this.#draw);
     this.#unbindSource();
+    if (this.#isSelfScrolling) {
+      this.#container.removeEventListener("scroll", this.#handleSelfScroll);
+    }
     this.#stopReducedMotionWatch();
     this.#visibility?.disconnect();
     this.#backdrop.remove();
     this.#listeners.clear();
   }
 
-  #resolveInitialProgress(
-    explicitProgress: number | undefined,
-    source: HTMLElement | Window | null,
-  ): number {
+  #resolveInitialProgress(explicitProgress: number | undefined): number {
     if (explicitProgress !== undefined) {
       return clampUnit(explicitProgress, "progress");
     }
-    if (this.#style === "meniscus" && source) {
-      const metrics = readScrollMetrics(source, this.#axis);
-      if (metrics && metrics.maxScroll > 0) {
-        this.#lastScrollPos = metrics.pos;
-        return Math.min(Math.max(metrics.pos / metrics.maxScroll, 0), 1);
-      }
+    const isBoundary = this.#style === "divider" || this.#style === "marble";
+    return this.#readSourceProgress() ?? (isBoundary ? DEFAULT_DIVIDER_PROGRESS : 0);
+  }
+
+  /** スクロール位置を表す割合．位置を表さないスタイルや，スクロールできない場合は undefined． */
+  #readSourceProgress(): number | undefined {
+    if (this.#style !== "meniscus" || !this.#source) {
+      return undefined;
     }
-    return this.#style === "divider" || this.#style === "marble" ? DEFAULT_DIVIDER_PROGRESS : 0;
+    const metrics = readScrollMetrics(this.#source, this.#axis);
+    return metrics && metrics.maxScroll > 0
+      ? Math.min(Math.max(metrics.pos / metrics.maxScroll, 0), 1)
+      : undefined;
   }
 
   #resolveLayerCount(): number {
@@ -985,14 +1017,13 @@ export class Swell {
    * overscroll で何も描いていない間はずらさず，Canvasがスクロールできる長さを伸ばすのを防ぐ．
    */
   #pinCanvas(): void {
-    const scrollsWithContent = this.#source === this.#container;
     const isShown =
       this.#style !== "overscroll" ||
       this.#isPulling ||
       !this.#overscroll.isAtRest() ||
       this.#hasActiveWave();
     let transform = "";
-    if (scrollsWithContent && isShown) {
+    if (this.#isSelfScrolling && isShown) {
       const { scrollLeft, scrollTop, scrollWidth, scrollHeight, clientWidth, clientHeight } =
         this.#container;
       const x = clampOffset(scrollLeft, scrollWidth - clientWidth);
@@ -1042,7 +1073,6 @@ export class Swell {
     if (this.#isDisposed || !this.#source) {
       return;
     }
-    this.#pinCanvas();
     const metrics = readScrollMetrics(this.#source, this.#axis);
     if (!metrics) {
       return;
@@ -1142,6 +1172,16 @@ export class Swell {
     }
     this.#source.addEventListener("scroll", this.#handleSourceScroll, { passive: true });
     this.#source.addEventListener("wheel", this.#handleSourceWheel, { passive: true });
+  }
+
+  readonly #handleSelfScroll = (): void => this.#pinCanvas();
+
+  /** スクロール源を替えたあとも，中身と一緒に流れるCanvasを見えている範囲へ戻し続ける． */
+  #watchSelfScroll(): void {
+    if (!this.#isSelfScrolling && this.#source === this.#container) {
+      this.#isSelfScrolling = true;
+      this.#container.addEventListener("scroll", this.#handleSelfScroll, { passive: true });
+    }
   }
 
   #unbindSource(): void {

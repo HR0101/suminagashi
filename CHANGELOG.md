@@ -17,10 +17,22 @@
   - `suminagashi/drip`：落ちる雫と，入力中を示す点
 - `suminagashi/recipes`：UIデザインの名前（323種）に合うパターンを選んで付ける `attachLiquid` と，HTMLの属性からまとめて付ける `attachLiquidAll` を加えました．
 - `suminagashi/react`：上の機能に対応する9つのフック（`useBleed`，`useBlot`，`useCrest`，`useSeam`，`useWell`，`useLens`，`useWeir`，`useDrip`，`useLiquid`）を加えました．
+- `Swell.setSource()`：合わせるスクロールを，あとから替えられるようにしました．
+- `Well.cover()`：注目をやめて，全体を覆えるようにしました．
+
+### Changed
+
+- `animate`：`onStart` と `onComplete` は，`to` で始まった動きだけを知らせます．これまでは `set` だけでも `onComplete` が呼ばれ，`set` の直後に `to` を呼ぶと `onStart` が呼ばれませんでした．
 
 ### Fixed
 
+- 動きの最後の通知（`onUpdate`）の中で次の動きを指示すると，無視される不具合を直しました．通知の中で止めて動かし直したときに，1フレームで2回進むこともなくなりました．
+- CSSの `scale` で拡大・縮小した要素の中で，押した位置や対象の位置と，液体を描く位置がずれる不具合を直しました．
+- `enableDrag`：編集できる要素の中に置いた要素を，ドラッグできない不具合を直しました．`bounds` に数値でない値や逆転した範囲を渡しても，例外になりません．
+- `animate`，`enableDrag`：破棄したあとの操作が，要素のスタイルを書き換える不具合を直しました．
+- `onReducedMotionChange`：通知先の1つが例外を出すと，残りに届かない不具合を直しました．
 - `createSwell`：`source` に要素自身を指定したとき，波形や液面が中身と一緒に流れて見えなくなる不具合を直しました．
+- `usePlume`：閉じると同時にパネルの要素が外れると，全体へ広がってから閉じる不具合を直しました．
 
 ## [0.1.0] - 2027-01-02
 

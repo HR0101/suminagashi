@@ -75,7 +75,10 @@ const PRIMARY_BUTTON = 0;
 const CLICK_GRACE_MS = 50;
 const TOUCH_ACTIONS: Readonly<Record<DragAxis, string>> = { both: "none", x: "pan-y", y: "pan-x" };
 // 文字の入力や選択が必要な要素の上では，ドラッグを始めない．
-const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
+const EDITABLE_SELECTOR =
+  "input, textarea, select, [contenteditable]:not([contenteditable=false i])";
+// 編集できる範囲の中でも，これを付けた部分は編集できない．
+const READ_ONLY_SELECTOR = "[contenteditable=false i]";
 
 const activeDrags = new WeakMap<Motion<MotionElement>, Drag>();
 
@@ -83,24 +86,39 @@ function sanitizeNonNegative(value: number | undefined, fallback: number): numbe
   return value !== undefined && Number.isFinite(value) ? Math.max(value, 0) : fallback;
 }
 
-function getEventElement(event: Event): Element | null {
-  const target =
-    (typeof event.composedPath === "function" ? event.composedPath()[0] : undefined) ??
-    event.target;
-  return target instanceof Element ? target : null;
-}
-
-/** 押した場所から要素自身までのどこかに，条件に合うものがあるかどうか．Shadow DOM の中からも外へたどる． */
-function isPressedOn(event: Event, element: MotionElement, matcher: string | Element): boolean {
+/**
+ * 押した場所から要素自身までを，内側から順に返す．Shadow DOM の中からも外へたどる．
+ * 要素の外側にある祖先は，取っ手や除外，編集できるかどうかの判定に含めない．
+ */
+function* listPressedElements(event: Event, element: MotionElement): Generator<Element> {
   for (const node of event.composedPath()) {
     if (node instanceof Element) {
-      if (typeof matcher === "string" ? node.matches(matcher) : node === matcher) {
-        return true;
-      }
-      // 要素の外側にある祖先は，取っ手や除外の対象に含めない．
+      yield node;
       if (node === element) {
-        return false;
+        return;
       }
+    }
+  }
+}
+
+/** 押した場所から要素自身までのどこかに，条件に合うものがあるかどうか． */
+function isPressedOn(event: Event, element: MotionElement, matcher: string | Element): boolean {
+  for (const node of listPressedElements(event, element)) {
+    if (typeof matcher === "string" ? node.matches(matcher) : node === matcher) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 押した場所で文字を入力できるかどうか．最も内側の指定に従う． */
+function isPressedOnEditable(event: Event, element: MotionElement): boolean {
+  for (const node of listPressedElements(event, element)) {
+    if (node.matches(EDITABLE_SELECTOR)) {
+      return true;
+    }
+    if (node.matches(READ_ONLY_SELECTOR)) {
+      return false;
     }
   }
   return false;
@@ -138,6 +156,9 @@ export function enableDrag(
   let bounds: Required<DragBounds> = resolveBounds(motion, undefined);
 
   function configure(next: DragOptions): void {
+    if (isDisposed) {
+      return;
+    }
     options = { ...options, ...next };
     const axis = options.axis ?? "both";
     usesX = axis !== "y";
@@ -146,8 +167,6 @@ export function enableDrag(
   }
 
   function handleDown(event: PointerEvent): void {
-    const targetElement = getEventElement(event);
-    const isEditable = targetElement?.closest(EDITABLE_SELECTOR) != null;
     const isIgnored = options.ignore ? isPressedOn(event, element, options.ignore) : false;
     const isOnHandle = options.handle ? isPressedOn(event, element, options.handle) : true;
     if (
@@ -156,7 +175,7 @@ export function enableDrag(
       pointerId !== undefined ||
       !event.isPrimary ||
       event.button !== PRIMARY_BUTTON ||
-      isEditable ||
+      isPressedOnEditable(event, element) ||
       isIgnored ||
       !isOnHandle
     ) {
@@ -458,18 +477,38 @@ function resolveBounds(
 ): Required<DragBounds> {
   const bounds = (typeof source === "function" ? source() : source) ?? {};
   if (!("getBoundingClientRect" in bounds)) {
-    const { left = -Infinity, right = Infinity, top = -Infinity, bottom = Infinity } = bounds;
-    return { left, right, top, bottom };
+    return sortBounds(
+      toLimit(bounds.left, -Infinity),
+      toLimit(bounds.right, Infinity),
+      toLimit(bounds.top, -Infinity),
+      toLimit(bounds.bottom, Infinity),
+    );
   }
   const outer = bounds.getBoundingClientRect();
   const inner = motion.element.getBoundingClientRect();
   const x = motion.get("x");
   const y = motion.get("y");
-  const left = x + outer.left - inner.left;
-  const right = x + outer.right - inner.right;
-  const top = y + outer.top - inner.top;
-  const bottom = y + outer.bottom - inner.bottom;
-  // 範囲より要素が大きい場合は左右が逆転するため，小さい方を最小値にする．
+  // 範囲より要素が大きい場合は，左右や上下が逆転する．
+  return sortBounds(
+    x + outer.left - inner.left,
+    x + outer.right - inner.right,
+    y + outer.top - inner.top,
+    y + outer.bottom - inner.bottom,
+  );
+}
+
+/** 省いた側や，有限でない値を渡された側には，制限を設けない． */
+function toLimit(value: number | undefined, unlimited: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : unlimited;
+}
+
+/** 逆転している範囲は，小さい方を最小値にする． */
+function sortBounds(
+  left: number,
+  right: number,
+  top: number,
+  bottom: number,
+): Required<DragBounds> {
   return {
     left: Math.min(left, right),
     right: Math.max(left, right),

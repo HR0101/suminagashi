@@ -97,7 +97,7 @@ export class Blot {
       },
       { layer: this.#resolveLayer(), isPinned: true, isRounded: true },
     );
-    this.#stage.refresh();
+    this.#stage.start();
   }
 
   /** 墨を広げる．origin を渡すと，その位置から広がる． */

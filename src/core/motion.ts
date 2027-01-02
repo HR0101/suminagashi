@@ -93,6 +93,8 @@ export class Motion<E extends MotionElement = HTMLElement> {
   #writtenOpacity = "";
   #isHeld = false;
   #isMoving = false;
+  /** to で始まった動きの途中かどうか．set で値を反映するだけのフレームは，動きに含めない． */
+  #hasStarted = false;
   #hasWoken = false;
   #promotedWillChange = "";
   #isDisposed = false;
@@ -127,7 +129,7 @@ export class Motion<E extends MotionElement = HTMLElement> {
     assertValues(values, "目標");
     assertValues(options.velocity ?? {}, "速度");
     this.#bindAbortSignal(options.signal);
-    const wasMoving = this.#isMoving;
+    const hadStarted = this.#hasStarted;
     const spring = options.spring ? toSpring(options.spring, this.#spring) : this.#spring;
     const isReduced = this.isReduced();
     let hasMotionTarget = false;
@@ -148,8 +150,9 @@ export class Motion<E extends MotionElement = HTMLElement> {
     if (hasMotionTarget) {
       this.#promote();
     }
+    this.#hasStarted = true;
     this.#wake();
-    if (!wasMoving) {
+    if (!hadStarted) {
       notifyListeners(this.#startListeners, undefined);
     }
   }
@@ -190,12 +193,16 @@ export class Motion<E extends MotionElement = HTMLElement> {
    * 保持している間は，set で位置が変わらなくても静止したとはみなさない．
    */
   setHeld(isHeld: boolean): void {
+    if (this.#isDisposed) {
+      return;
+    }
     this.#isHeld = isHeld;
     if (isHeld) {
       this.#promote();
     } else if (this.#isMoving || this.#hasMovingChannel()) {
       this.#wake();
     } else {
+      this.#hasStarted = false;
       this.#demote();
       this.#resolveSettled(true);
     }
@@ -214,6 +221,7 @@ export class Motion<E extends MotionElement = HTMLElement> {
       this.#write();
       const hasUnsentUpdate = this.#hasWoken;
       this.#hasWoken = false;
+      this.#hasStarted = false;
       this.#isMoving = false;
       stopTask(this.#advance);
       this.#demote();
@@ -253,7 +261,7 @@ export class Motion<E extends MotionElement = HTMLElement> {
     };
   }
 
-  /** 静止状態から動き始めるときに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  /** 静止状態から to で動き始めるときに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
   onStart(listener: () => void): () => void {
     this.#startListeners.add(listener);
     return () => {
@@ -261,7 +269,7 @@ export class Motion<E extends MotionElement = HTMLElement> {
     };
   }
 
-  /** すべての動きが静止したときに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
+  /** to で始まった動きがすべて静止したときに呼ばれる関数を登録する．戻り値を呼ぶと解除する． */
   onComplete(listener: () => void): () => void {
     this.#completeListeners.add(listener);
     return () => {
@@ -299,8 +307,10 @@ export class Motion<E extends MotionElement = HTMLElement> {
     }
     this.#isDisposed = true;
     this.#isMoving = false;
+    this.#isHeld = false;
     this.#clearAbortSignal();
     stopTask(this.#advance);
+    this.#promotedWillChange = "";
     Object.assign(this.element.style, this.#originalStyle);
     motions.delete(this.element);
     this.#resolveSettled(false);
@@ -337,10 +347,14 @@ export class Motion<E extends MotionElement = HTMLElement> {
     // 通知を受けた側が新しい目標を渡した場合は，静止とみなさず次のフレームも続ける．
     this.#isMoving = isChannelMoving || this.#hasWoken;
     if (!this.#isMoving && !this.#isHeld) {
+      const hadStarted = this.#hasStarted;
+      this.#hasStarted = false;
       this.#clearAbortSignal();
       this.#demote();
       this.#resolveSettled(true);
-      notifyListeners(this.#completeListeners, undefined);
+      if (hadStarted) {
+        notifyListeners(this.#completeListeners, undefined);
+      }
     }
   }
 

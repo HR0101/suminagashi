@@ -1,6 +1,12 @@
 // 注目させたい範囲だけを残して周りを暗くする照明や，要素の後ろの窪みを描く．
 
-import { InkStage, clampFinite, toLocalPoint, type CanvasLayer } from "../core/backdrop.js";
+import {
+  InkStage,
+  clampFinite,
+  toLocalRect,
+  type CanvasLayer,
+  type LocalFrame,
+} from "../core/backdrop.js";
 import { DEFAULT_SPRING, type SpringConfig } from "../core/springSolver.js";
 import { SpringValue } from "../core/springValue.js";
 
@@ -55,13 +61,12 @@ const RIM_WIDTH = 2;
 
 /** 要素に余白を足した範囲を，コンテナの中での位置で求める． */
 export function resolveFocusRect(
-  container: HTMLElement,
+  frame: LocalFrame,
   target: HTMLElement,
   padding: number,
   radius: number,
 ): WellFocusRect {
-  const { left, top, width, height } = target.getBoundingClientRect();
-  const { x, y } = toLocalPoint(container, left, top);
+  const { x, y, width, height } = toLocalRect(frame, target.getBoundingClientRect());
   return {
     x: x - padding,
     y: y - padding,
@@ -78,7 +83,6 @@ function toLayer(style: WellStyle): CanvasLayer {
 
 /** 注目させたい範囲を示す照明と窪み． */
 export class Well {
-  readonly #container: HTMLElement;
   readonly #stage: InkStage;
   readonly #x: SpringValue;
   readonly #y: SpringValue;
@@ -95,7 +99,6 @@ export class Well {
   #target: HTMLElement | null = null;
 
   constructor(container: HTMLElement, options: WellOptions = {}) {
-    this.#container = container;
     this.#style = options.style ?? "spotlight";
     this.#fill = options.fill ?? DEFAULT_FILL;
     this.#padding = toPadding(options.padding);
@@ -123,7 +126,7 @@ export class Well {
       },
       { layer: toLayer(this.#style), isPinned: true, isRounded: true },
     );
-    this.#stage.refresh();
+    this.#stage.start();
   }
 
   /** 要素に注目させる．コンテナの大きさが変わると，要素の位置を測り直す． */
@@ -143,12 +146,19 @@ export class Well {
     this.#show();
   }
 
+  /** 注目をやめて開き，全体を覆う． */
+  cover(): void {
+    this.#target = null;
+    const x = this.#x.target + this.#width.target / 2;
+    const y = this.#y.target + this.#height.target / 2;
+    this.#aim({ x, y, width: 0, height: 0 });
+    this.#show();
+  }
+
   /** 最後に注目した範囲のまま開く．まだ注目していなければ，全体を覆う． */
   open(): void {
     // 閉じている間に，要素が動いていることがある．
-    if (this.#target?.isConnected) {
-      this.#aim(this.#measureTarget(this.#target));
-    }
+    this.#aimAtTarget();
     this.#show();
   }
 
@@ -170,9 +180,7 @@ export class Well {
         spring.setSpring(options.spring);
       }
     }
-    if (this.#target && !this.#stage.isDisposed) {
-      this.#aim(this.#measureTarget(this.#target));
-    }
+    this.#aimAtTarget();
     this.#stage.setLayer(toLayer(this.#style));
     this.#stage.update();
   }
@@ -206,7 +214,7 @@ export class Well {
   }
 
   #measureTarget(target: HTMLElement): WellFocusRect {
-    return resolveFocusRect(this.#container, target, this.#padding, this.#defaultRadius);
+    return resolveFocusRect(this.#stage.measureFrame(), target, this.#padding, this.#defaultRadius);
   }
 
   #aim({ x, y, width, height, radius }: WellFocusRect): void {
@@ -237,14 +245,19 @@ export class Well {
 
   /** 大きさが変わったときに，注目している要素の位置を測り直す． */
   #followTarget(): void {
-    if (!this.#target?.isConnected) {
-      return;
-    }
     const isMoving = this.#stage.isRunning;
-    this.#aim(this.#measureTarget(this.#target));
-    if (!isMoving) {
+    if (this.#aimAtTarget() && !isMoving) {
       this.#jumpToTarget();
     }
+  }
+
+  /** 注目している要素の位置を測り直す．文書から外れた要素は測れないため，最後の範囲を残す． */
+  #aimAtTarget(): boolean {
+    if (!this.#target?.isConnected) {
+      return false;
+    }
+    this.#aim(this.#measureTarget(this.#target));
+    return true;
   }
 
   #step(deltaSeconds: number): boolean {
